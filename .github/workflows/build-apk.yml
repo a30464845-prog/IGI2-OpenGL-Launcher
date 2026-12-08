@@ -19,6 +19,18 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
+      - name: Fix AndroidManifest namespaces
+        run: |
+          python3 -c '
+          p = "app/src/main/AndroidManifest.xml"
+          s = open(p).read()
+          u1 = "http" + "://schemas." + "android.com" + "/apk/res/android"
+          u2 = "http" + "://schemas." + "android.com" + "/tools"
+          s = s.replace("http://android.com\"", u1 + "\"", 1).replace("http://android.com\">", u2 + "\">", 1)
+          open(p, "w").write(s)
+          '
+
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v3
         with:
