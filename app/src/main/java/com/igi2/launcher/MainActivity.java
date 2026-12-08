@@ -24,6 +24,7 @@ import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
+import com.github.luben.zstd.ZstdInputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -39,7 +40,8 @@ public class MainActivity extends AppCompatActivity {
 
     private static final int PICK_FOLDER_CODE = 202;
     private static final String ENGINE_URL =
-            "https://" + "github.com";
+            "https://" + "github.com"
+            + "IGI2-OpenGL-Launcher/releases/download/v1.0-engine/imagefs.txz";
 
     private ProgressBar progressBar;
     private TextView statusText;
@@ -79,7 +81,6 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    // Permanent Check: Kya Wine + Box64 + OpenGL 2 pehle se installed hai?
     private boolean isEnginePermanentlyInstalled() {
         boolean flagSaved = prefs.getBoolean("engine_installed_done", false);
         File wineBin = new File(imageFsDir, "usr/bin/wine");
@@ -122,7 +123,6 @@ public class MainActivity extends AppCompatActivity {
         sub.setPadding(0, 6, 0, 20);
         card.addView(sub);
 
-        // OpenGL 2 Driver Selector
         TextView drvLbl = new TextView(this);
         drvLbl.setText("GRAPHICS DRIVER (OPPO A57 3GB RAM):");
         drvLbl.setTextColor(Color.LTGRAY);
@@ -148,7 +148,7 @@ public class MainActivity extends AppCompatActivity {
         progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progressBar.setMax(100);
         progressBar.setProgress(ready ? 100 : 0);
-        if (ready) progressBar.setVisibility(View.GONE); // Installed hone ke baad bar chhupa dein
+        if (ready) progressBar.setVisibility(View.GONE);
         card.addView(progressBar);
 
         statusText = new TextView(this);
@@ -165,7 +165,6 @@ public class MainActivity extends AppCompatActivity {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         btnLp.setMargins(0, 8, 0, 14);
 
-        // Agar pehle se installed hai to ye button disable/hide rahega
         btnInstall = makeBtn(
                 ready ? "✔ WINE + BOX64 + OPENGL 2 READY" : "⬇ INSTALL ENGINE (ONLY 1 TIME - 104 MB)",
                 ready ? "#1B3B22" : "#1B5E20",
@@ -177,7 +176,6 @@ public class MainActivity extends AppCompatActivity {
         }
         card.addView(btnInstall, btnLp);
 
-        // Select PC IGI 2 Folder
         gamePathText = new TextView(this);
         gamePathText.setTextColor(Color.parseColor("#A5D6A7"));
         gamePathText.setTextSize(11f);
@@ -192,7 +190,6 @@ public class MainActivity extends AppCompatActivity {
         });
         card.addView(btnPick, btnLp);
 
-        // Launch Real IGI 2
         btnLaunch = makeBtn("▶ PLAY ORIGINAL IGI 2 (OPENGL 2)", "#2E7D32", "#A5D6A7");
         btnLaunch.setOnClickListener(v -> launchOriginalIGI2());
         card.addView(btnLaunch, btnLp);
@@ -243,7 +240,12 @@ public class MainActivity extends AppCompatActivity {
                 File txzFile = new File("/storage/emulated/0/Download/imagefs.txz");
                 boolean deleteAfter = false;
 
-                if (!txzFile.exists() || txzFile.length() < 50_000_000L) {
+                if (txzFile.exists() && txzFile.length() > 50_000_000L) {
+                    runOnUiThread(() -> {
+                        progressBar.setProgress(50);
+                        statusText.setText("FOUND OFFLINE FILE IN DOWNLOAD! EXTRACTING...");
+                    });
+                } else {
                     txzFile = new File(getCacheDir(), "imagefs.txz");
                     deleteAfter = true;
 
@@ -274,17 +276,30 @@ public class MainActivity extends AppCompatActivity {
                     in.close();
                 }
 
-                runOnUiThread(() -> {
-                    progressBar.setProgress(55);
-                    statusText.setText("EXTRACTING ENGINE (ONLY ONCE)...");
-                });
+                // Auto-detect XZ vs Zstandard (.zst) vs HTML error page
+                FileInputStream checkFis = new FileInputStream(txzFile);
+                byte[] magic = new byte[6];
+                checkFis.read(magic);
+                checkFis.close();
+
+                if (magic[0] == '<') {
+                    if (deleteAfter && txzFile.exists()) txzFile.delete();
+                    throw new Exception("HTML page received! Put imagefs.txz inside Internal Storage/Download/");
+                }
 
                 FileInputStream fis = new FileInputStream(txzFile);
-                XZInputStream xzIn = new XZInputStream(fis);
-                TarArchiveInputStream tarIn = new TarArchiveInputStream(xzIn);
+                InputStream decompressedIn;
+                if ((magic[0] & 0xFF) == 0x28 && (magic[1] & 0xFF) == 0xB5
+                        && (magic[2] & 0xFF) == 0x2F && (magic[3] & 0xFF) == 0xFD) {
+                    decompressedIn = new ZstdInputStream(fis);
+                } else {
+                    decompressedIn = new XZInputStream(fis);
+                }
 
+                TarArchiveInputStream tarIn = new TarArchiveInputStream(decompressedIn);
                 TarArchiveEntry entry;
                 int count = 0;
+
                 while ((entry = tarIn.getNextTarEntry()) != null) {
                     File outFile = new File(imageFsDir, entry.getName());
                     if (entry.isDirectory()) {
@@ -314,7 +329,6 @@ public class MainActivity extends AppCompatActivity {
                 tarIn.close();
                 if (deleteAfter && txzFile.exists()) txzFile.delete();
 
-                // Save Permanent Marker so it NEVER asks to install again
                 markerFile.createNewFile();
                 prefs.edit().putBoolean("engine_installed_done", true).apply();
 
@@ -411,4 +425,3 @@ public class MainActivity extends AppCompatActivity {
                 | View.SYSTEM_UI_FLAG_FULLSCREEN);
     }
 }
-  
