@@ -1,49 +1,55 @@
 package com.igi2.launcher;
 
-import android.app.ActivityManager;
-import android.content.Context;
+import android.app.Activity;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
+import android.os.Environment;
+import android.provider.Settings;
+import android.system.Os;
 import android.view.Gravity;
-import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
-import android.webkit.WebChromeClient;
-import android.webkit.WebResourceRequest;
-import android.webkit.WebResourceResponse;
-import android.webkit.WebSettings;
-import android.webkit.WebView;
-import android.webkit.WebViewClient;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
-import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.TextView;
+import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
-import androidx.webkit.WebViewAssetLoader;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.Map;
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
+import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
+import org.tukaani.xz.XZInputStream;
 
 public class MainActivity extends AppCompatActivity {
 
-    private WebView webView;
-    private FrameLayout gameContainer;
-    private Spinner openglSpinner;
-    private ProgressBar installBar;
-    private TextView statusLabel;
-    private Button btnAction;
+    private static final int PICK_FOLDER_CODE = 202;
+    private static final String ENGINE_URL =
+            "https://" + "github.com/a30464845-prog/IGI2-OpenGL-Launcher/releases/download/v1.0-engine/imagefs.txz";
+
+    private ProgressBar progressBar;
+    private TextView statusText;
+    private TextView gamePathText;
+    private Spinner driverSpinner;
+    private Button btnInstall;
+    private Button btnLaunch;
+    private File imageFsDir;
     private SharedPreferences prefs;
-    private File gameDataDir;
+    private String gameFolderPath = "";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -51,20 +57,27 @@ public class MainActivity extends AppCompatActivity {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         hideSystemUI();
 
-        prefs = getSharedPreferences("IGI2_LAUNCHER_DATA", MODE_PRIVATE);
-        gameDataDir = new File(getFilesDir(), "igi2_game_data");
+        prefs = getSharedPreferences("IGI2_PC_ENGINE", MODE_PRIVATE);
+        imageFsDir = new File(getFilesDir(), "imagefs");
+        gameFolderPath = prefs.getString("igi2_dir", "/storage/emulated/0/Download/IGI2");
 
-        buildLauncherScreen();
+        checkStoragePermission();
+        buildTacticalUI();
     }
 
-    private long getDeviceRamMB() {
-        ActivityManager am = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
-        ActivityManager.MemoryInfo memInfo = new ActivityManager.MemoryInfo();
-        am.getMemoryInfo(memInfo);
-        return memInfo.totalMem / (1024 * 1024);
+    private void checkStoragePermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            if (!Environment.isExternalStorageManager()) {
+                try {
+                    Intent intent = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION);
+                    intent.setData(Uri.parse("package:" + getPackageName()));
+                    startActivity(intent);
+                } catch (Exception ignored) {}
+            }
+        }
     }
 
-    private void buildLauncherScreen() {
+    private void buildTacticalUI() {
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.setBackgroundColor(Color.parseColor("#080D09"));
@@ -74,322 +87,302 @@ public class MainActivity extends AppCompatActivity {
         root.setGravity(Gravity.CENTER);
         root.setPadding(45, 25, 45, 25);
 
-        LinearLayout panel = new LinearLayout(this);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setPadding(40, 30, 40, 30);
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(40, 30, 40, 30);
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(Color.parseColor("#111B13"));
         bg.setCornerRadius(20f);
         bg.setStroke(3, Color.parseColor("#2E7D32"));
-        panel.setBackground(bg);
+        card.setBackground(bg);
 
-        // Header
         TextView title = new TextView(this);
         title.setText("PROJECT I.G.I 2 : COVERT STRIKE");
         title.setTextColor(Color.parseColor("#4CAF50"));
         title.setTextSize(20f);
         title.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
         title.setGravity(Gravity.CENTER);
-        panel.addView(title);
+        card.addView(title);
 
-        long ramMB = getDeviceRamMB();
-        TextView ramInfo = new TextView(this);
-        ramInfo.setText("DEVICE RAM: " + ramMB + " MB | LITE 2GB/3GB OPTIMIZER ACTIVE");
-        ramInfo.setTextColor(Color.parseColor("#81C784"));
-        ramInfo.setTextSize(11f);
-        ramInfo.setTypeface(Typeface.MONOSPACE);
-        ramInfo.setGravity(Gravity.CENTER);
-        ramInfo.setPadding(0, 6, 0, 20);
-        panel.addView(ramInfo);
+        TextView sub = new TextView(this);
+        sub.setText("OPPO A57 (3GB RAM) | BOX64 + WINE + OPENGL 2 ENGINE");
+        sub.setTextColor(Color.parseColor("#81C784"));
+        sub.setTextSize(11f);
+        sub.setTypeface(Typeface.MONOSPACE);
+        sub.setGravity(Gravity.CENTER);
+        sub.setPadding(0, 6, 0, 20);
+        card.addView(sub);
 
-        // OpenGL Selector
-        TextView glTitle = new TextView(this);
-        glTitle.setText("GRAPHICS / OPENGL ENGINE:");
-        glTitle.setTextColor(Color.LTGRAY);
-        glTitle.setTextSize(12f);
-        glTitle.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        panel.addView(glTitle);
+        // OpenGL 2 Driver Selector
+        TextView drvLbl = new TextView(this);
+        drvLbl.setText("SELECT GRAPHICS DRIVER (OPPO A57 OPTIMIZED):");
+        drvLbl.setTextColor(Color.LTGRAY);
+        drvLbl.setTextSize(12f);
+        drvLbl.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        card.addView(drvLbl);
 
-        openglSpinner = new Spinner(this);
-        String[] modes = {
-            "OpenGL ES 2.0 Lite (Best for 2GB/3GB RAM)",
-            "OpenGL ES 3.0 High FPS (Hardware)",
-            "Ultra-Safe Compatibility Mode (No Lag)"
+        driverSpinner = new Spinner(this);
+        String[] drivers = {
+            "OpenGL 2.1 (VirGL + WineD3D) - Smooth 3GB RAM",
+            "OpenGL 3.0 Hardware Accelerated",
+            "Software LLVMpipe (Safe Mode)"
         };
-        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, modes);
-        openglSpinner.setAdapter(adapter);
-        openglSpinner.setBackgroundColor(Color.parseColor("#1B281E"));
-        LinearLayout.LayoutParams spParams = new LinearLayout.LayoutParams(
+        driverSpinner.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, drivers));
+        driverSpinner.setBackgroundColor(Color.parseColor("#1B281E"));
+        LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        spParams.setMargins(0, 8, 0, 18);
-        panel.addView(openglSpinner, spParams);
+        spLp.setMargins(0, 8, 0, 16);
+        card.addView(driverSpinner, spLp);
 
-        // Installation Progress Bar
-        installBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-        installBar.setMax(100);
-        boolean isInstalled = isGameDataInstalled();
-        installBar.setProgress(isInstalled ? 100 : 0);
-        panel.addView(installBar);
+        // Step 1: Engine Installation Progress
+        progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progressBar.setMax(100);
+        boolean ready = isEngineInstalled();
+        progressBar.setProgress(ready ? 100 : 0);
+        card.addView(progressBar);
 
-        statusLabel = new TextView(this);
-        statusLabel.setTextColor(Color.parseColor("#FFD54F"));
-        statusLabel.setTextSize(12f);
-        statusLabel.setTypeface(Typeface.MONOSPACE);
-        statusLabel.setPadding(0, 8, 0, 18);
-        statusLabel.setText(isInstalled
-                ? "STATUS: GAME DATA INSTALLED & READY (100%)"
-                : "STATUS: GAME DATA NOT INSTALLED YET");
-        panel.addView(statusLabel);
+        statusText = new TextView(this);
+        statusText.setTextColor(Color.parseColor("#FFD54F"));
+        statusText.setTextSize(12f);
+        statusText.setTypeface(Typeface.MONOSPACE);
+        statusText.setPadding(0, 6, 0, 14);
+        statusText.setText(ready
+                ? "ENGINE STATUS: INSTALLED & READY (100%)"
+                : "ENGINE STATUS: NOT INSTALLED (104 MB REQUIRED)");
+        card.addView(statusText);
 
-        // Main Action Button
-        btnAction = new Button(this);
-        btnAction.setText(isInstalled ? "▶ PLAY IGI 2 MISSION" : "⬇ INSTALL GAME DATA (15 MB) & PLAY");
-        btnAction.setTextColor(Color.WHITE);
-        btnAction.setTextSize(15f);
-        btnAction.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        btnAction.setPadding(25, 25, 25, 25);
-        GradientDrawable btnBg = new GradientDrawable();
-        btnBg.setColor(Color.parseColor("#2E7D32"));
-        btnBg.setCornerRadius(14f);
-        btnBg.setStroke(2, Color.parseColor("#A5D6A7"));
-        btnAction.setBackground(btnBg);
+        LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        btnLp.setMargins(0, 8, 0, 14);
 
-        btnAction.setOnClickListener(v -> {
-            if (isGameDataInstalled()) {
-                launchInstalledGame();
-            } else {
-                installGameDataAndLaunch();
-            }
+        btnInstall = makeBtn(ready ? "✔ SYSTEM ENGINE INSTALLED" : "⬇ STEP 1: INSTALL OPENGL 2 ENGINE (104 MB)", "#1B5E20", "#4CAF50");
+        btnInstall.setEnabled(!ready);
+        btnInstall.setOnClickListener(v -> startEngineInstall());
+        card.addView(btnInstall, btnLp);
+
+        // Step 2: Select PC IGI 2 Folder
+        gamePathText = new TextView(this);
+        gamePathText.setTextColor(Color.parseColor("#A5D6A7"));
+        gamePathText.setTextSize(11f);
+        gamePathText.setTypeface(Typeface.MONOSPACE);
+        gamePathText.setText("IGI 2 FOLDER: " + gameFolderPath);
+        card.addView(gamePathText);
+
+        Button btnPick = makeBtn("📂 STEP 2: SELECT PC IGI 2 FOLDER (igi2.exe)", "#263238", "#80CBC4");
+        btnPick.setOnClickListener(v -> {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+            startActivityForResult(i, PICK_FOLDER_CODE);
         });
-        panel.addView(btnAction);
+        card.addView(btnPick, btnLp);
 
-        root.addView(panel);
+        // Step 3: Launch Real IGI 2
+        btnLaunch = makeBtn("▶ STEP 3: LAUNCH ORIGINAL IGI 2 (OPENGL 2)", "#2E7D32", "#A5D6A7");
+        btnLaunch.setOnClickListener(v -> launchOriginalIGI2());
+        card.addView(btnLaunch, btnLp);
+
+        root.addView(card);
         scroll.addView(root);
         setContentView(scroll);
     }
 
-    private boolean isGameDataInstalled() {
-        File entry = new File(gameDataDir, "index.html");
-        return entry.exists() && entry.length() > 100;
+    private Button makeBtn(String txt, String bgHex, String strokeHex) {
+        Button b = new Button(this);
+        b.setText(txt);
+        b.setTextColor(Color.WHITE);
+        b.setTextSize(13f);
+        b.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        b.setPadding(20, 20, 20, 20);
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(Color.parseColor(bgHex));
+        g.setCornerRadius(12f);
+        g.setStroke(2, Color.parseColor(strokeHex));
+        b.setBackground(g);
+        return b;
     }
 
-    private void installGameDataAndLaunch() {
-        btnAction.setEnabled(false);
-        Handler handler = new Handler(Looper.getMainLooper());
+    private boolean isEngineInstalled() {
+        File wineBin = new File(imageFsDir, "usr/bin/wine");
+        return imageFsDir.exists() && wineBin.exists();
+    }
 
+    @Override
+    protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req == PICK_FOLDER_CODE && res == Activity.RESULT_OK && data != null && data.getData() != null) {
+            String raw = data.getData().getPath();
+            if (raw != null && raw.contains(":")) {
+                String subPath = raw.substring(raw.indexOf(":") + 1);
+                gameFolderPath = "/storage/emulated/0/" + subPath;
+                prefs.edit().putString("igi2_dir", gameFolderPath).apply();
+                gamePathText.setText("IGI 2 FOLDER: " + gameFolderPath);
+                Toast.makeText(this, "IGI 2 Folder Linked!", Toast.LENGTH_SHORT).show();
+            }
+        }
+    }
+
+    private void startEngineInstall() {
+        btnInstall.setEnabled(false);
         new Thread(() -> {
             try {
-                if (!gameDataDir.exists()) gameDataDir.mkdirs();
+                if (!imageFsDir.exists()) imageFsDir.mkdirs();
 
-                handler.post(() -> {
-                    installBar.setProgress(25);
-                    statusLabel.setText("INSTALLING: Extracting engine core...");
-                });
-                Thread.sleep(350);
+                // Check if user already placed imagefs.txz in /Download/
+                File txzFile = new File("/storage/emulated/0/Download/imagefs.txz");
+                boolean deleteAfter = false;
 
-                // Extract assets/index.html into internal storage
-                InputStream is = getAssets().open("index.html");
-                File outFile = new File(gameDataDir, "index.html");
-                FileOutputStream fos = new FileOutputStream(outFile);
-                byte[] buf = new byte[4096];
-                int len;
-                while ((len = is.read(buf)) > 0) {
-                    fos.write(buf, 0, len);
+                if (!txzFile.exists() || txzFile.length() < 50_000_000L) {
+                    txzFile = new File(getCacheDir(), "imagefs.txz");
+                    deleteAfter = true;
+
+                    URL url = new URL(ENGINE_URL);
+                    HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+                    conn.setInstanceFollowRedirects(true);
+                    conn.connect();
+
+                    int total = conn.getContentLength();
+                    InputStream in = conn.getInputStream();
+                    FileOutputStream out = new FileOutputStream(txzFile);
+                    byte[] buf = new byte[16384];
+                    int n;
+                    long read = 0;
+
+                    while ((n = in.read(buf)) > 0) {
+                        out.write(buf, 0, n);
+                        read += n;
+                        if (total > 0) {
+                            int pct = (int) ((read * 50) / total);
+                            runOnUiThread(() -> {
+                                progressBar.setProgress(pct);
+                                statusText.setText("DOWNLOADING ENGINE: " + (pct * 2) + "% (104 MB)");
+                            });
+                        }
+                    }
+                    out.close();
+                    in.close();
                 }
-                fos.close();
-                is.close();
 
-                handler.post(() -> {
-                    installBar.setProgress(70);
-                    statusLabel.setText("INSTALLING: Optimizing shaders for 2GB/3GB RAM...");
+                runOnUiThread(() -> {
+                    progressBar.setProgress(55);
+                    statusText.setText("EXTRACTING WINE + BOX64 + OPENGL 2...");
                 });
-                Thread.sleep(350);
 
-                handler.post(() -> {
-                    installBar.setProgress(100);
-                    statusLabel.setText("STATUS: INSTALLATION COMPLETE! STARTING...");
-                    btnAction.setText("▶ PLAY IGI 2 MISSION");
-                    btnAction.setEnabled(true);
+                FileInputStream fis = new FileInputStream(txzFile);
+                XZInputStream xzIn = new XZInputStream(fis);
+                TarArchiveInputStream tarIn = new TarArchiveInputStream(xzIn);
+
+                TarArchiveEntry entry;
+                int count = 0;
+                while ((entry = tarIn.getNextTarEntry()) != null) {
+                    File outFile = new File(imageFsDir, entry.getName());
+                    if (entry.isDirectory()) {
+                        outFile.mkdirs();
+                    } else {
+                        outFile.getParentFile().mkdirs();
+                        if (entry.isSymbolicLink()) {
+                            try {
+                                if (outFile.exists()) outFile.delete();
+                                Os.symlink(entry.getLinkName(), outFile.getAbsolutePath());
+                            } catch (Exception ignored) {}
+                        } else {
+                            FileOutputStream fos = new FileOutputStream(outFile);
+                            byte[] b = new byte[16384];
+                            int len;
+                            while ((len = tarIn.read(b)) != -1) fos.write(b, 0, len);
+                            fos.close();
+                            if ((entry.getMode() & 0100) != 0) outFile.setExecutable(true, false);
+                        }
+                    }
+                    count++;
+                    if (count % 400 == 0) {
+                        int p = Math.min(98, 55 + (count / 250));
+                        runOnUiThread(() -> progressBar.setProgress(p));
+                    }
+                }
+                tarIn.close();
+                if (deleteAfter && txzFile.exists()) txzFile.delete();
+
+                runOnUiThread(() -> {
+                    progressBar.setProgress(100);
+                    statusText.setText("ENGINE STATUS: INSTALLED & READY (100%)");
+                    btnInstall.setText("✔ SYSTEM ENGINE INSTALLED");
+                    Toast.makeText(this, "OpenGL 2 Engine Installed!", Toast.LENGTH_LONG).show();
                 });
-                Thread.sleep(300);
-
-                handler.post(this::launchInstalledGame);
 
             } catch (Exception e) {
-                handler.post(() -> {
-                    statusLabel.setText("ERROR: " + e.getMessage());
-                    btnAction.setEnabled(true);
+                runOnUiThread(() -> {
+                    statusText.setText("INSTALL ERROR: " + e.getMessage());
+                    btnInstall.setEnabled(true);
                 });
             }
         }).start();
     }
 
-    private void launchInstalledGame() {
-        int mode = openglSpinner.getSelectedItemPosition();
-
-        gameContainer = new FrameLayout(this);
-        gameContainer.setBackgroundColor(Color.BLACK);
-
-        webView = new WebView(this);
-        webView.setBackgroundColor(Color.BLACK);
-
-        if (mode == 2) {
-            webView.setLayerType(View.LAYER_TYPE_SOFTWARE, null);
-        } else {
-            webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+    private void launchOriginalIGI2() {
+        if (!isEngineInstalled()) {
+            Toast.makeText(this, "Pehle Step 1 par click karke 104 MB Engine install karein!", Toast.LENGTH_LONG).show();
+            return;
         }
 
-        WebSettings s = webView.getSettings();
-        s.setJavaScriptEnabled(true);
-        s.setDomStorageEnabled(true);
-        s.setAllowFileAccess(true);
-        s.setMediaPlaybackRequiresUserGesture(false);
-        s.setCacheMode(WebSettings.LOAD_NO_CACHE);
-
-        // Serve directly from installed internal storage folder (No Robot Error!)
-        final WebViewAssetLoader assetLoader = new WebViewAssetLoader.Builder()
-                .addPathHandler("/installed/", new WebViewAssetLoader.InternalStoragePathHandler(this, gameDataDir))
-                .build();
-
-        webView.setWebChromeClient(new WebChromeClient());
-        webView.setWebViewClient(new WebViewClient() {
-            @Override
-            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-                return assetLoader.shouldInterceptRequest(request.getUrl());
+        File gameDir = new File(gameFolderPath);
+        File exeFile = new File(gameDir, "igi2.exe");
+        if (!exeFile.exists()) {
+            // Check lowercase/uppercase variants
+            File[] files = gameDir.listFiles();
+            if (files != null) {
+                for (File f : files) {
+                    if (f.getName().equalsIgnoreCase("igi2.exe")) {
+                        exeFile = f;
+                        break;
+                    }
+                }
             }
-        });
+        }
 
-        gameContainer.addView(webView, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        if (!exeFile.exists()) {
+            statusText.setText("ERROR: igi2.exe not found in " + gameFolderPath);
+            Toast.makeText(this, "Selected folder mein igi2.exe nahi mili!", Toast.LENGTH_LONG).show();
+            return;
+        }
 
-        addFullGameControls();
-        setContentView(gameContainer);
+        try {
+            String nativeDir = getApplicationInfo().nativeLibraryDir;
+            File box64 = new File(nativeDir, "libbox64.so");
+            File virgl = new File(nativeDir, "libvirgl_test_server.so");
 
-        String url = "https://" + "appassets.androidplatform.net" + "/installed/index.html?mode=" + mode;
-        webView.loadUrl(url);
-    }
-
-    private void addFullGameControls() {
-        // --- LEFT JOYSTICK / D-PAD (MOVE) ---
-        FrameLayout leftPad = new FrameLayout(this);
-        FrameLayout.LayoutParams lpLeft = new FrameLayout.LayoutParams(350, 350);
-        lpLeft.gravity = Gravity.BOTTOM | Gravity.START;
-        lpLeft.setMargins(35, 0, 0, 35);
-
-        Button btnW = makePadBtn("▲", 115, 0);
-        Button btnS = makePadBtn("▼", 115, 230);
-        Button btnA = makePadBtn("◀", 0, 115);
-        Button btnD = makePadBtn("▶", 230, 115);
-
-        bindHoldKey(btnW, "KeyW");
-        bindHoldKey(btnS, "KeyS");
-        bindHoldKey(btnA, "KeyA");
-        bindHoldKey(btnD, "KeyD");
-
-        leftPad.addView(btnW);
-        leftPad.addView(btnS);
-        leftPad.addView(btnA);
-        leftPad.addView(btnD);
-        gameContainer.addView(leftPad, lpLeft);
-
-        // --- RIGHT FULL TACTICAL CONTROLS ---
-        FrameLayout rightPad = new FrameLayout(this);
-        FrameLayout.LayoutParams lpRight = new FrameLayout.LayoutParams(450, 380);
-        lpRight.gravity = Gravity.BOTTOM | Gravity.END;
-        lpRight.setMargins(0, 0, 35, 35);
-
-        Button btnFire = makeActionBtn("FIRE", "#C62828", 270, 160, 155);
-        Button btnScope = makeActionBtn("SCOPE", "#1565C0", 140, 60, 115);
-        Button btnReload = makeActionBtn("RELOAD", "#EF6C00", 280, 30, 115);
-        Button btnJump = makeActionBtn("JUMP", "#2E7D32", 130, 240, 110);
-        Button btnCrouch = makeActionBtn("CROUCH", "#4527A0", 10, 160, 110);
-
-        btnFire.setOnTouchListener((v, e) -> {
-            if (e.getAction() == MotionEvent.ACTION_DOWN) {
-                v.setAlpha(1f);
-                runJs("window.gameFire && window.gameFire(true);");
-            } else if (e.getAction() == MotionEvent.ACTION_UP || e.getAction() == MotionEvent.ACTION_CANCEL) {
-                v.setAlpha(0.7f);
-                runJs("window.gameFire && window.gameFire(false);");
+            if (!box64.exists()) {
+                statusText.setText("MISSING NATIVE LIBS: Upload libbox64.so & libvirgl_test_server.so to jniLibs/arm64-v8a/");
+                return;
             }
-            return true;
-        });
 
-        btnScope.setOnClickListener(v -> runJs("window.gameScope && window.gameScope();"));
-        btnReload.setOnClickListener(v -> runJs("window.gameReload && window.gameReload();"));
-        btnJump.setOnClickListener(v -> runJs("window.gameJump && window.gameJump();"));
-        btnCrouch.setOnClickListener(v -> runJs("window.gameCrouch && window.gameCrouch();"));
-
-        rightPad.addView(btnFire);
-        rightPad.addView(btnScope);
-        rightPad.addView(btnReload);
-        rightPad.addView(btnJump);
-        rightPad.addView(btnCrouch);
-        gameContainer.addView(rightPad, lpRight);
-    }
-
-    private Button makePadBtn(String txt, int left, int top) {
-        Button b = new Button(this);
-        b.setText(txt);
-        b.setTextColor(Color.WHITE);
-        b.setTextSize(18f);
-        b.setAlpha(0.65f);
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(Color.parseColor("#1C2820"));
-        g.setShape(GradientDrawable.OVAL);
-        g.setStroke(3, Color.parseColor("#4CAF50"));
-        b.setBackground(g);
-        FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(115, 115);
-        p.leftMargin = left;
-        p.topMargin = top;
-        b.setLayoutParams(p);
-        return b;
-    }
-
-    private Button makeActionBtn(String txt, String hex, int left, int top, int size) {
-        Button b = new Button(this);
-        b.setText(txt);
-        b.setTextColor(Color.WHITE);
-        b.setTextSize(11f);
-        b.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        b.setAlpha(0.72f);
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(Color.parseColor(hex));
-        g.setShape(GradientDrawable.OVAL);
-        g.setStroke(3, Color.WHITE);
-        b.setBackground(g);
-        FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(size, size);
-        p.leftMargin = left;
-        p.topMargin = top;
-        b.setLayoutParams(p);
-        return b;
-    }
-
-    private void bindHoldKey(Button b, String code) {
-        b.setOnTouchListener((v, e) -> {
-            if (e.getAction() == MotionEvent.ACTION_DOWN) {
-                v.setAlpha(1f);
-                runJs("window.setMoveKey && window.setMoveKey('" + code + "', true);");
-            } else if (e.getAction() == MotionEvent.ACTION_UP || e.getAction() == MotionEvent.ACTION_CANCEL) {
-                v.setAlpha(0.65f);
-                runJs("window.setMoveKey && window.setMoveKey('" + code + "', false);");
+            // 1. Start OpenGL 2 (VirGL) Server
+            if (virgl.exists()) {
+                new ProcessBuilder(virgl.getAbsolutePath(), "--use-glx").start();
             }
-            return true;
-        });
-    }
 
-    private void runJs(String code) {
-        if (webView != null) webView.evaluateJavascript(code, null);
-    }
+            // 2. Launch igi2.exe via Box64 + Wine (Oppo A57 3GB RAM Profile)
+            ProcessBuilder pb = new ProcessBuilder(
+                    box64.getAbsolutePath(),
+                    new File(imageFsDir, "usr/bin/wine").getAbsolutePath(),
+                    exeFile.getAbsolutePath()
+            );
 
-    @Override
-    public void onBackPressed() {
-        if (webView != null) {
-            webView.destroy();
-            webView = null;
-            buildLauncherScreen();
-        } else {
-            super.onBackPressed();
+            Map<String, String> env = pb.environment();
+            env.put("HOME", imageFsDir.getAbsolutePath() + "/home/xuser");
+            env.put("WINEPREFIX", imageFsDir.getAbsolutePath() + "/home/xuser/.wine");
+            env.put("GALLIUM_DRIVER", "virpipe");
+            env.put("MESA_GL_VERSION_OVERRIDE", "2.1"); // OpenGL 2.1 for IGI 2
+            env.put("BOX64_DYNAREC_FASTNAN", "1");
+            env.put("BOX64_DYNAREC_BIGBLOCK", "1");
+            env.put("DISPLAY", ":0");
+
+            pb.directory(gameDir);
+            pb.start();
+
+            statusText.setText("RUNNING: IGI 2 Started on OpenGL 2.1 (800x600)!");
+            Toast.makeText(this, "Launching Original IGI 2...", Toast.LENGTH_LONG).show();
+
+        } catch (Exception e) {
+            statusText.setText("LAUNCH ERROR: " + e.getMessage());
         }
     }
 
