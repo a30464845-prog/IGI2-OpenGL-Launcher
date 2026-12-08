@@ -39,7 +39,7 @@ public class MainActivity extends AppCompatActivity {
 
     private static final int PICK_FOLDER_CODE = 202;
     private static final String ENGINE_URL =
-            "https://" + "github.com/a30464845-prog/IGI2-OpenGL-Launcher/releases/download/v1.0-engine/imagefs.txz";
+            "https://" + "github.com";
 
     private ProgressBar progressBar;
     private TextView statusText;
@@ -48,6 +48,7 @@ public class MainActivity extends AppCompatActivity {
     private Button btnInstall;
     private Button btnLaunch;
     private File imageFsDir;
+    private File markerFile;
     private SharedPreferences prefs;
     private String gameFolderPath = "";
 
@@ -59,6 +60,7 @@ public class MainActivity extends AppCompatActivity {
 
         prefs = getSharedPreferences("IGI2_PC_ENGINE", MODE_PRIVATE);
         imageFsDir = new File(getFilesDir(), "imagefs");
+        markerFile = new File(imageFsDir, ".engine_ready_v1");
         gameFolderPath = prefs.getString("igi2_dir", "/storage/emulated/0/Download/IGI2");
 
         checkStoragePermission();
@@ -75,6 +77,13 @@ public class MainActivity extends AppCompatActivity {
                 } catch (Exception ignored) {}
             }
         }
+    }
+
+    // Permanent Check: Kya Wine + Box64 + OpenGL 2 pehle se installed hai?
+    private boolean isEnginePermanentlyInstalled() {
+        boolean flagSaved = prefs.getBoolean("engine_installed_done", false);
+        File wineBin = new File(imageFsDir, "usr/bin/wine");
+        return (flagSaved || markerFile.exists()) && imageFsDir.exists() && wineBin.exists();
     }
 
     private void buildTacticalUI() {
@@ -105,7 +114,7 @@ public class MainActivity extends AppCompatActivity {
         card.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText("OPPO A57 (3GB RAM) | BOX64 + WINE + OPENGL 2 ENGINE");
+        sub.setText("OPPO A57 (3GB RAM) | PERMANENT ENGINE + OPENGL 2");
         sub.setTextColor(Color.parseColor("#81C784"));
         sub.setTextSize(11f);
         sub.setTypeface(Typeface.MONOSPACE);
@@ -115,7 +124,7 @@ public class MainActivity extends AppCompatActivity {
 
         // OpenGL 2 Driver Selector
         TextView drvLbl = new TextView(this);
-        drvLbl.setText("SELECT GRAPHICS DRIVER (OPPO A57 OPTIMIZED):");
+        drvLbl.setText("GRAPHICS DRIVER (OPPO A57 3GB RAM):");
         drvLbl.setTextColor(Color.LTGRAY);
         drvLbl.setTextSize(12f);
         drvLbl.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
@@ -134,49 +143,57 @@ public class MainActivity extends AppCompatActivity {
         spLp.setMargins(0, 8, 0, 16);
         card.addView(driverSpinner, spLp);
 
-        // Step 1: Engine Installation Progress
+        boolean ready = isEnginePermanentlyInstalled();
+
         progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progressBar.setMax(100);
-        boolean ready = isEngineInstalled();
         progressBar.setProgress(ready ? 100 : 0);
+        if (ready) progressBar.setVisibility(View.GONE); // Installed hone ke baad bar chhupa dein
         card.addView(progressBar);
 
         statusText = new TextView(this);
-        statusText.setTextColor(Color.parseColor("#FFD54F"));
+        statusText.setTextColor(ready ? Color.parseColor("#69F0AE") : Color.parseColor("#FFD54F"));
         statusText.setTextSize(12f);
-        statusText.setTypeface(Typeface.MONOSPACE);
+        statusText.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
         statusText.setPadding(0, 6, 0, 14);
         statusText.setText(ready
-                ? "ENGINE STATUS: INSTALLED & READY (100%)"
-                : "ENGINE STATUS: NOT INSTALLED (104 MB REQUIRED)");
+                ? "✔ ENGINE ALREADY INSTALLED (NO RE-INSTALL NEEDED)"
+                : "⚠ ONE-TIME SETUP: INSTALL ENGINE (104 MB)");
         card.addView(statusText);
 
         LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         btnLp.setMargins(0, 8, 0, 14);
 
-        btnInstall = makeBtn(ready ? "✔ SYSTEM ENGINE INSTALLED" : "⬇ STEP 1: INSTALL OPENGL 2 ENGINE (104 MB)", "#1B5E20", "#4CAF50");
-        btnInstall.setEnabled(!ready);
-        btnInstall.setOnClickListener(v -> startEngineInstall());
+        // Agar pehle se installed hai to ye button disable/hide rahega
+        btnInstall = makeBtn(
+                ready ? "✔ WINE + BOX64 + OPENGL 2 READY" : "⬇ INSTALL ENGINE (ONLY 1 TIME - 104 MB)",
+                ready ? "#1B3B22" : "#1B5E20",
+                "#4CAF50");
+        if (ready) {
+            btnInstall.setVisibility(View.GONE);
+        } else {
+            btnInstall.setOnClickListener(v -> startOneTimeInstall());
+        }
         card.addView(btnInstall, btnLp);
 
-        // Step 2: Select PC IGI 2 Folder
+        // Select PC IGI 2 Folder
         gamePathText = new TextView(this);
         gamePathText.setTextColor(Color.parseColor("#A5D6A7"));
         gamePathText.setTextSize(11f);
         gamePathText.setTypeface(Typeface.MONOSPACE);
-        gamePathText.setText("IGI 2 FOLDER: " + gameFolderPath);
+        gamePathText.setText("GAME FOLDER: " + gameFolderPath);
         card.addView(gamePathText);
 
-        Button btnPick = makeBtn("📂 STEP 2: SELECT PC IGI 2 FOLDER (igi2.exe)", "#263238", "#80CBC4");
+        Button btnPick = makeBtn("📂 SELECT PC IGI 2 FOLDER (igi2.exe)", "#263238", "#80CBC4");
         btnPick.setOnClickListener(v -> {
             Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
             startActivityForResult(i, PICK_FOLDER_CODE);
         });
         card.addView(btnPick, btnLp);
 
-        // Step 3: Launch Real IGI 2
-        btnLaunch = makeBtn("▶ STEP 3: LAUNCH ORIGINAL IGI 2 (OPENGL 2)", "#2E7D32", "#A5D6A7");
+        // Launch Real IGI 2
+        btnLaunch = makeBtn("▶ PLAY ORIGINAL IGI 2 (OPENGL 2)", "#2E7D32", "#A5D6A7");
         btnLaunch.setOnClickListener(v -> launchOriginalIGI2());
         card.addView(btnLaunch, btnLp);
 
@@ -200,11 +217,6 @@ public class MainActivity extends AppCompatActivity {
         return b;
     }
 
-    private boolean isEngineInstalled() {
-        File wineBin = new File(imageFsDir, "usr/bin/wine");
-        return imageFsDir.exists() && wineBin.exists();
-    }
-
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
@@ -214,19 +226,20 @@ public class MainActivity extends AppCompatActivity {
                 String subPath = raw.substring(raw.indexOf(":") + 1);
                 gameFolderPath = "/storage/emulated/0/" + subPath;
                 prefs.edit().putString("igi2_dir", gameFolderPath).apply();
-                gamePathText.setText("IGI 2 FOLDER: " + gameFolderPath);
-                Toast.makeText(this, "IGI 2 Folder Linked!", Toast.LENGTH_SHORT).show();
+                gamePathText.setText("GAME FOLDER: " + gameFolderPath);
+                Toast.makeText(this, "Folder Saved Permanently!", Toast.LENGTH_SHORT).show();
             }
         }
     }
 
-    private void startEngineInstall() {
+    private void startOneTimeInstall() {
+        if (isEnginePermanentlyInstalled()) return;
         btnInstall.setEnabled(false);
+
         new Thread(() -> {
             try {
                 if (!imageFsDir.exists()) imageFsDir.mkdirs();
 
-                // Check if user already placed imagefs.txz in /Download/
                 File txzFile = new File("/storage/emulated/0/Download/imagefs.txz");
                 boolean deleteAfter = false;
 
@@ -253,7 +266,7 @@ public class MainActivity extends AppCompatActivity {
                             int pct = (int) ((read * 50) / total);
                             runOnUiThread(() -> {
                                 progressBar.setProgress(pct);
-                                statusText.setText("DOWNLOADING ENGINE: " + (pct * 2) + "% (104 MB)");
+                                statusText.setText("ONE-TIME DOWNLOAD: " + (pct * 2) + "%");
                             });
                         }
                     }
@@ -263,7 +276,7 @@ public class MainActivity extends AppCompatActivity {
 
                 runOnUiThread(() -> {
                     progressBar.setProgress(55);
-                    statusText.setText("EXTRACTING WINE + BOX64 + OPENGL 2...");
+                    statusText.setText("EXTRACTING ENGINE (ONLY ONCE)...");
                 });
 
                 FileInputStream fis = new FileInputStream(txzFile);
@@ -301,16 +314,21 @@ public class MainActivity extends AppCompatActivity {
                 tarIn.close();
                 if (deleteAfter && txzFile.exists()) txzFile.delete();
 
+                // Save Permanent Marker so it NEVER asks to install again
+                markerFile.createNewFile();
+                prefs.edit().putBoolean("engine_installed_done", true).apply();
+
                 runOnUiThread(() -> {
-                    progressBar.setProgress(100);
-                    statusText.setText("ENGINE STATUS: INSTALLED & READY (100%)");
-                    btnInstall.setText("✔ SYSTEM ENGINE INSTALLED");
-                    Toast.makeText(this, "OpenGL 2 Engine Installed!", Toast.LENGTH_LONG).show();
+                    progressBar.setVisibility(View.GONE);
+                    btnInstall.setVisibility(View.GONE);
+                    statusText.setTextColor(Color.parseColor("#69F0AE"));
+                    statusText.setText("✔ ENGINE INSTALLED PERMANENTLY! READY TO PLAY");
+                    Toast.makeText(this, "Setup Complete! Ab dobara install nahi karna padega.", Toast.LENGTH_LONG).show();
                 });
 
             } catch (Exception e) {
                 runOnUiThread(() -> {
-                    statusText.setText("INSTALL ERROR: " + e.getMessage());
+                    statusText.setText("ERROR: " + e.getMessage());
                     btnInstall.setEnabled(true);
                 });
             }
@@ -318,15 +336,14 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void launchOriginalIGI2() {
-        if (!isEngineInstalled()) {
-            Toast.makeText(this, "Pehle Step 1 par click karke 104 MB Engine install karein!", Toast.LENGTH_LONG).show();
+        if (!isEnginePermanentlyInstalled()) {
+            Toast.makeText(this, "Pehle upar wale button se 1-time engine install karein!", Toast.LENGTH_LONG).show();
             return;
         }
 
         File gameDir = new File(gameFolderPath);
         File exeFile = new File(gameDir, "igi2.exe");
         if (!exeFile.exists()) {
-            // Check lowercase/uppercase variants
             File[] files = gameDir.listFiles();
             if (files != null) {
                 for (File f : files) {
@@ -350,16 +367,14 @@ public class MainActivity extends AppCompatActivity {
             File virgl = new File(nativeDir, "libvirgl_test_server.so");
 
             if (!box64.exists()) {
-                statusText.setText("MISSING NATIVE LIBS: Upload libbox64.so & libvirgl_test_server.so to jniLibs/arm64-v8a/");
+                statusText.setText("MISSING LIBS: Upload .so files to jniLibs/arm64-v8a/");
                 return;
             }
 
-            // 1. Start OpenGL 2 (VirGL) Server
             if (virgl.exists()) {
                 new ProcessBuilder(virgl.getAbsolutePath(), "--use-glx").start();
             }
 
-            // 2. Launch igi2.exe via Box64 + Wine (Oppo A57 3GB RAM Profile)
             ProcessBuilder pb = new ProcessBuilder(
                     box64.getAbsolutePath(),
                     new File(imageFsDir, "usr/bin/wine").getAbsolutePath(),
@@ -370,7 +385,7 @@ public class MainActivity extends AppCompatActivity {
             env.put("HOME", imageFsDir.getAbsolutePath() + "/home/xuser");
             env.put("WINEPREFIX", imageFsDir.getAbsolutePath() + "/home/xuser/.wine");
             env.put("GALLIUM_DRIVER", "virpipe");
-            env.put("MESA_GL_VERSION_OVERRIDE", "2.1"); // OpenGL 2.1 for IGI 2
+            env.put("MESA_GL_VERSION_OVERRIDE", "2.1");
             env.put("BOX64_DYNAREC_FASTNAN", "1");
             env.put("BOX64_DYNAREC_BIGBLOCK", "1");
             env.put("DISPLAY", ":0");
@@ -378,7 +393,7 @@ public class MainActivity extends AppCompatActivity {
             pb.directory(gameDir);
             pb.start();
 
-            statusText.setText("RUNNING: IGI 2 Started on OpenGL 2.1 (800x600)!");
+            statusText.setText("RUNNING: Original IGI 2 Active on OpenGL 2.1!");
             Toast.makeText(this, "Launching Original IGI 2...", Toast.LENGTH_LONG).show();
 
         } catch (Exception e) {
