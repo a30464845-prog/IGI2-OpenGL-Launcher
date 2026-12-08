@@ -14,24 +14,25 @@ import android.provider.Settings;
 import android.system.Os;
 import android.view.Gravity;
 import android.view.MotionEvent;
+import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
 import android.view.WindowManager;
-import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
-import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
 import com.github.luben.zstd.ZstdInputStream;
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.Map;
@@ -49,19 +50,21 @@ public class MainActivity extends AppCompatActivity {
     private ProgressBar progressBar;
     private TextView statusText;
     private TextView gamePathText;
-    private Spinner driverSpinner;
     private Button btnStep1Install;
     private Button btnStep2Folder;
     private Button btnStep3Play;
 
     private FrameLayout gameScreenLayout;
+    private TextView liveConsoleLog;
     private Process gameProcess;
     private Process virglProcess;
+    private Process xserverProcess;
 
     private File imageFsDir;
     private File markerFile;
     private SharedPreferences prefs;
     private String gameFolderPath = "";
+    private boolean forceMenuMode = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -75,7 +78,13 @@ public class MainActivity extends AppCompatActivity {
         gameFolderPath = prefs.getString("igi2_dir", "/storage/emulated/0/Download/IGI2");
 
         checkStoragePermission();
-        buildStepLockedLauncherUI();
+
+        // AGAR PEHLE SE INSTALL HAI AUR FOLDER SET HAI TO SEEDHA GAME CHALAYEIN!
+        if (!forceMenuMode && isEngineInstalled() && findIGI2Exe() != null) {
+            startDirectGameSession();
+        } else {
+            buildFirstTimeSetupUI();
+        }
     }
 
     private void checkStoragePermission() {
@@ -90,14 +99,12 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    // Permanent Check: Box64 + Wine + OpenGL 2 pehle se installed hai ya nahi
-    private boolean isStep1Done() {
+    private boolean isEngineInstalled() {
         File wineBin = new File(imageFsDir, "usr/bin/wine");
         return (prefs.getBoolean("engine_installed_done", false) || markerFile.exists())
                 && imageFsDir.exists() && wineBin.exists();
     }
 
-    // Check: Kya selected folder mein asli igi2.exe maujood hai
     private File findIGI2Exe() {
         File dir = new File(gameFolderPath);
         if (!dir.exists() || !dir.isDirectory()) return null;
@@ -112,7 +119,7 @@ public class MainActivity extends AppCompatActivity {
         return null;
     }
 
-    private void buildStepLockedLauncherUI() {
+    private void buildFirstTimeSetupUI() {
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.setBackgroundColor(Color.parseColor("#080D09"));
@@ -140,26 +147,13 @@ public class MainActivity extends AppCompatActivity {
         card.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText("OPPO A57 (3GB RAM) | OPENGL 2.1 + BOX64 + FULL CONTROLS");
+        sub.setText("OPPO A57 (3GB RAM) | ONE-TIME SETUP + AUTO DIRECT PLAY");
         sub.setTextColor(Color.parseColor("#81C784"));
         sub.setTextSize(11f);
         sub.setTypeface(Typeface.MONOSPACE);
         sub.setGravity(Gravity.CENTER);
-        sub.setPadding(0, 4, 0, 14);
+        sub.setPadding(0, 4, 0, 16);
         card.addView(sub);
-
-        driverSpinner = new Spinner(this);
-        String[] drivers = {
-            "OpenGL 2.1 (VirGL + WineD3D) - Oppo A57 Smooth",
-            "OpenGL 3.0 Hardware Accelerated",
-            "Software LLVMpipe (Safe Mode)"
-        };
-        driverSpinner.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, drivers));
-        driverSpinner.setBackgroundColor(Color.parseColor("#1B281E"));
-        LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        spLp.setMargins(0, 4, 0, 12);
-        card.addView(driverSpinner, spLp);
 
         progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progressBar.setMax(100);
@@ -168,19 +162,17 @@ public class MainActivity extends AppCompatActivity {
         statusText = new TextView(this);
         statusText.setTextSize(12f);
         statusText.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        statusText.setPadding(0, 6, 0, 10);
+        statusText.setPadding(0, 6, 0, 12);
         card.addView(statusText);
 
         LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         btnLp.setMargins(0, 6, 0, 12);
 
-        // --- STEP 1: ONE-TIME ENGINE INSTALL ---
         btnStep1Install = makeBtn("⬇ STEP 1: INSTALL BOX64 + WINE + OPENGL 2", "#1B5E20", "#4CAF50");
         btnStep1Install.setOnClickListener(v -> runOneTimeEngineInstall());
         card.addView(btnStep1Install, btnLp);
 
-        // --- STEP 2: SELECT IGI 2 FOLDER ---
         gamePathText = new TextView(this);
         gamePathText.setTextColor(Color.parseColor("#A5D6A7"));
         gamePathText.setTextSize(11f);
@@ -189,7 +181,7 @@ public class MainActivity extends AppCompatActivity {
 
         btnStep2Folder = makeBtn("📂 STEP 2: SELECT IGI 2 FOLDER (igi2.exe)", "#263238", "#80CBC4");
         btnStep2Folder.setOnClickListener(v -> {
-            if (!isStep1Done()) {
+            if (!isEngineInstalled()) {
                 Toast.makeText(this, "Pehle Step 1 complete karein!", Toast.LENGTH_SHORT).show();
                 return;
             }
@@ -198,18 +190,13 @@ public class MainActivity extends AppCompatActivity {
         });
         card.addView(btnStep2Folder, btnLp);
 
-        // --- STEP 3: LAUNCH GAME ---
-        btnStep3Play = makeBtn("▶ STEP 3: PLAY IGI 2 (FULL TOUCH CONTROLS)", "#2E7D32", "#A5D6A7");
+        btnStep3Play = makeBtn("▶ STEP 3: PLAY ORIGINAL IGI 2", "#2E7D32", "#A5D6A7");
         btnStep3Play.setOnClickListener(v -> {
-            if (!isStep1Done()) {
-                Toast.makeText(this, "Step 1 abhi complete nahi hua!", Toast.LENGTH_SHORT).show();
-                return;
+            if (isEngineInstalled() && findIGI2Exe() != null) {
+                startDirectGameSession();
+            } else {
+                Toast.makeText(this, "Step 1 aur Step 2 pehle complete karein!", Toast.LENGTH_LONG).show();
             }
-            if (findIGI2Exe() == null) {
-                Toast.makeText(this, "Step 2 mein pehle igi2.exe wala folder select karein!", Toast.LENGTH_LONG).show();
-                return;
-            }
-            startGameWithControls();
         });
         card.addView(btnStep3Play, btnLp);
 
@@ -220,41 +207,33 @@ public class MainActivity extends AppCompatActivity {
         refreshStepStates();
     }
 
-    // Har step ka lock/unlock status update karein
     private void refreshStepStates() {
-        boolean step1Ok = isStep1Done();
+        boolean step1Ok = isEngineInstalled();
         File exe = findIGI2Exe();
         boolean step2Ok = step1Ok && (exe != null);
 
         if (step1Ok) {
             progressBar.setVisibility(View.GONE);
-            btnStep1Install.setText("✔ STEP 1 DONE: BOX64 + WINE INSTALLED (PERMANENT)");
-            btnStep1Install.setEnabled(false);
-            btnStep1Install.setAlpha(0.6f);
+            btnStep1Install.setVisibility(View.GONE);
             statusText.setTextColor(Color.parseColor("#69F0AE"));
-            statusText.setText("✔ ENGINE READY! DOBARA INSTALL NAHI KARNA PADEGA.");
+            statusText.setText("✔ ENGINE INSTALLED! AGLI BAAR SEEDHA GAME CHALEGI.");
         } else {
             progressBar.setVisibility(View.VISIBLE);
             progressBar.setProgress(0);
+            btnStep1Install.setVisibility(View.VISIBLE);
             btnStep1Install.setEnabled(true);
-            btnStep1Install.setAlpha(1.0f);
             statusText.setTextColor(Color.parseColor("#FFD54F"));
-            statusText.setText("🔒 STEP 2 & 3 LOCKED: PEHLE STEP 1 COMPLETE KAREIN");
+            statusText.setText("🔒 PEHLE STEP 1 COMPLETE KAREIN (SIRF EK BAAR)");
         }
 
-        // Step 2 lock jab tak Step 1 complete na ho
         btnStep2Folder.setEnabled(step1Ok);
         btnStep2Folder.setAlpha(step1Ok ? 1.0f : 0.4f);
         gamePathText.setText(step2Ok
-                ? "✔ STEP 2 DONE: igi2.exe FOUND IN " + gameFolderPath
+                ? "✔ GAME READY: " + exe.getAbsolutePath()
                 : (step1Ok ? "⚠ SELECT FOLDER CONTAINING igi2.exe" : "🔒 LOCKED UNTIL STEP 1"));
 
-        // Step 3 lock jab tak Step 1 aur Step 2 dono complete na hon
         btnStep3Play.setEnabled(step2Ok);
         btnStep3Play.setAlpha(step2Ok ? 1.0f : 0.4f);
-        btnStep3Play.setText(step2Ok
-                ? "▶ STEP 3: LAUNCH ORIGINAL IGI 2 (READY)"
-                : "🔒 STEP 3: LOCKED (COMPLETE STEP 1 & 2)");
     }
 
     private Button makeBtn(String txt, String bgHex, String strokeHex) {
@@ -283,7 +262,8 @@ public class MainActivity extends AppCompatActivity {
                 prefs.edit().putString("igi2_dir", gameFolderPath).apply();
                 refreshStepStates();
                 if (findIGI2Exe() != null) {
-                    Toast.makeText(this, "✔ igi2.exe Verified! Step 3 Unlocked.", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, "✔ igi2.exe Found! Starting Game...", Toast.LENGTH_SHORT).show();
+                    startDirectGameSession();
                 } else {
                     Toast.makeText(this, "⚠ Is folder mein igi2.exe nahi mili!", Toast.LENGTH_LONG).show();
                 }
@@ -292,7 +272,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void runOneTimeEngineInstall() {
-        if (isStep1Done()) {
+        if (isEngineInstalled()) {
             refreshStepStates();
             return;
         }
@@ -308,7 +288,7 @@ public class MainActivity extends AppCompatActivity {
                 if (txzFile.exists() && txzFile.length() > 50_000_000L) {
                     runOnUiThread(() -> {
                         progressBar.setProgress(45);
-                        statusText.setText("OFFLINE FILE FOUND! EXTRACTING BOX64 + WINE...");
+                        statusText.setText("EXTRACTING FROM DOWNLOAD FOLDER...");
                     });
                 } else {
                     txzFile = new File(getCacheDir(), "imagefs.txz");
@@ -341,7 +321,6 @@ public class MainActivity extends AppCompatActivity {
                     in.close();
                 }
 
-                // Detect XZ vs Zstd format
                 FileInputStream checkFis = new FileInputStream(txzFile);
                 byte[] magic = new byte[6];
                 checkFis.read(magic);
@@ -394,13 +373,16 @@ public class MainActivity extends AppCompatActivity {
                 tarIn.close();
                 if (deleteAfter && txzFile.exists()) txzFile.delete();
 
-                // Save permanent marker so Box64/Wine NEVER asks to install again
                 markerFile.createNewFile();
                 prefs.edit().putBoolean("engine_installed_done", true).apply();
 
                 runOnUiThread(() -> {
                     refreshStepStates();
-                    Toast.makeText(this, "✔ Step 1 Complete! Step 2 Unlocked.", Toast.LENGTH_LONG).show();
+                    if (findIGI2Exe() != null) {
+                        startDirectGameSession();
+                    } else {
+                        Toast.makeText(this, "✔ Engine Installed! Ab Step 2 mein IGI 2 folder chunein.", Toast.LENGTH_LONG).show();
+                    }
                 });
 
             } catch (Exception e) {
@@ -412,44 +394,41 @@ public class MainActivity extends AppCompatActivity {
         }).start();
     }
 
-    private void startGameWithControls() {
+    private void startDirectGameSession() {
         File exeFile = findIGI2Exe();
-        if (exeFile == null) return;
-
-        String nativeDir = getApplicationInfo().nativeLibraryDir;
-        File box64 = new File(nativeDir, "libbox64.so");
-        File virgl = new File(nativeDir, "libvirgl_test_server.so");
-
-        if (!box64.exists()) {
-            statusText.setText("MISSING LIBS: Upload libbox64.so to app/src/main/jniLibs/arm64-v8a/");
-            Toast.makeText(this, "jniLibs/arm64-v8a/ mein .so files upload karein!", Toast.LENGTH_LONG).show();
+        if (exeFile == null) {
+            buildFirstTimeSetupUI();
             return;
         }
 
-        // Build Fullscreen Game Viewport + Full Touch Controls Overlay
         gameScreenLayout = new FrameLayout(this);
         gameScreenLayout.setBackgroundColor(Color.BLACK);
 
-        SurfaceView gameSurface = new SurfaceView(this);
-        gameScreenLayout.addView(gameSurface, new FrameLayout.LayoutParams(
+        SurfaceView surface = new SurfaceView(this);
+        surface.getHolder().addCallback(new SurfaceHolder.Callback() {
+            @Override
+            public void surfaceCreated(SurfaceHolder holder) {
+                launchNativeProcesses(exeFile);
+            }
+            @Override
+            public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {}
+            @Override
+            public void surfaceDestroyed(SurfaceHolder holder) {}
+        });
+        gameScreenLayout.addView(surface, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-        // Top HUD Status Banner
-        TextView hudBanner = new TextView(this);
-        hudBanner.setText("IGI 2: COVERT STRIKE | OPENGL 2.1 (800x600) | SWIPE RIGHT TO AIM");
-        hudBanner.setTextColor(Color.parseColor("#81C784"));
-        hudBanner.setTextSize(11f);
-        hudBanner.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        hudBanner.setPadding(20, 12, 20, 12);
-        FrameLayout.LayoutParams hudLp = new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
-        hudLp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-        gameScreenLayout.addView(hudBanner, hudLp);
+        // Live Engine Status / Diagnostic Overlay (Top-Left)
+        liveConsoleLog = new TextView(this);
+        liveConsoleLog.setTextColor(Color.parseColor("#69F0AE"));
+        liveConsoleLog.setTextSize(10.5f);
+        liveConsoleLog.setTypeface(Typeface.MONOSPACE);
+        liveConsoleLog.setPadding(18, 14, 18, 14);
+        liveConsoleLog.setText("BOOTING BOX64 + WINE + OPENGL 2.1...\n");
+        gameScreenLayout.addView(liveConsoleLog);
 
-        // Right-Side Touch Look / Mouse Aiming Area
+        // Touch Look / Aiming Area
         View aimZone = new View(this);
-        FrameLayout.LayoutParams aimLp = new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT);
         aimZone.setOnTouchListener(new View.OnTouchListener() {
             float lastX, lastY;
             @Override
@@ -467,27 +446,71 @@ public class MainActivity extends AppCompatActivity {
                 return true;
             }
         });
-        gameScreenLayout.addView(aimZone, aimLp);
+        gameScreenLayout.addView(aimZone, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
         addFullTacticalControlsOverlay();
         setContentView(gameScreenLayout);
+    }
 
-        // Start Native OpenGL 2 (VirGL) + Box64 + Wine
+    private void appendLog(String line) {
+        runOnUiThread(() -> {
+            if (liveConsoleLog != null) {
+                liveConsoleLog.append(line + "\n");
+            }
+        });
+    }
+
+    private void launchNativeProcesses(File exeFile) {
         new Thread(() -> {
             try {
+                String nativeDir = getApplicationInfo().nativeLibraryDir;
+                File box64 = new File(nativeDir, "libbox64.so");
+                File virgl = new File(nativeDir, "libvirgl_test_server.so");
+                File wine = new File(imageFsDir, "usr/bin/wine");
+
+                if (!box64.exists()) {
+                    appendLog("❌ ERROR: libbox64.so missing in APK jniLibs/arm64-v8a/");
+                    return;
+                }
+                if (!wine.exists()) {
+                    appendLog("❌ ERROR: usr/bin/wine missing in imagefs!");
+                    return;
+                }
+
+                // Make sure binaries have execute permission
+                box64.setExecutable(true, false);
+                wine.setExecutable(true, false);
+
+                // Start Xvfb / X11 Display if available inside imagefs
+                File xvfb = new File(imageFsDir, "usr/bin/Xvfb");
+                if (xvfb.exists()) {
+                    xvfb.setExecutable(true, false);
+                    xserverProcess = new ProcessBuilder(xvfb.getAbsolutePath(), ":0", "-screen", "0", "800x600x24").start();
+                    appendLog("✔ X11 Display (:0 800x600) Started");
+                } else {
+                    appendLog("⚠ Xvfb not found in imagefs (Requires XServer Lib)");
+                }
+
                 if (virgl.exists()) {
+                    virgl.setExecutable(true, false);
                     virglProcess = new ProcessBuilder(virgl.getAbsolutePath(), "--use-glx").start();
+                    appendLog("✔ OpenGL 2.1 (VirGL) Server Started");
                 }
 
                 ProcessBuilder pb = new ProcessBuilder(
                         box64.getAbsolutePath(),
-                        new File(imageFsDir, "usr/bin/wine").getAbsolutePath(),
+                        wine.getAbsolutePath(),
                         exeFile.getAbsolutePath()
                 );
 
                 Map<String, String> env = pb.environment();
-                env.put("HOME", imageFsDir.getAbsolutePath() + "/home/xuser");
-                env.put("WINEPREFIX", imageFsDir.getAbsolutePath() + "/home/xuser/.wine");
+                String rootPath = imageFsDir.getAbsolutePath();
+                env.put("HOME", rootPath + "/home/xuser");
+                env.put("WINEPREFIX", rootPath + "/home/xuser/.wine");
+                env.put("PATH", rootPath + "/usr/bin:/system/bin");
+                env.put("LD_LIBRARY_PATH", nativeDir + ":" + rootPath + "/usr/lib:" + rootPath + "/usr/lib/aarch64-linux-gnu");
+                env.put("BOX64_LD_LIBRARY_PATH", rootPath + "/usr/lib/x86_64-linux-gnu:" + rootPath + "/usr/lib/i386-linux-gnu");
                 env.put("GALLIUM_DRIVER", "virpipe");
                 env.put("MESA_GL_VERSION_OVERRIDE", "2.1");
                 env.put("BOX64_DYNAREC_FASTNAN", "1");
@@ -495,16 +518,26 @@ public class MainActivity extends AppCompatActivity {
                 env.put("DISPLAY", ":0");
 
                 pb.directory(exeFile.getParentFile());
+                pb.redirectErrorStream(true);
                 gameProcess = pb.start();
+                appendLog("▶ LAUNCHING: " + exeFile.getName());
+
+                BufferedReader reader = new BufferedReader(new InputStreamReader(gameProcess.getInputStream()));
+                String outLine;
+                int lines = 0;
+                while ((outLine = reader.readLine()) != null && lines < 12) {
+                    appendLog(outLine);
+                    lines++;
+                }
 
             } catch (Exception e) {
-                runOnUiThread(() -> Toast.makeText(this, "Engine Error: " + e.getMessage(), Toast.LENGTH_LONG).show());
+                appendLog("❌ LAUNCH FAILED: " + e.getMessage());
             }
         }).start();
     }
 
     private void addFullTacticalControlsOverlay() {
-        // --- LEFT SIDE: VIRTUAL JOYSTICK / D-PAD (W, A, S, D + LEAN Q/E) ---
+        // LEFT: JOYSTICK (W, A, S, D + Q/E)
         FrameLayout leftPad = new FrameLayout(this);
         FrameLayout.LayoutParams lpLeft = new FrameLayout.LayoutParams(420, 420);
         lpLeft.gravity = Gravity.BOTTOM | Gravity.START;
@@ -524,15 +557,12 @@ public class MainActivity extends AppCompatActivity {
         bindHoldKey(btnLeanL, "q");
         bindHoldKey(btnLeanR, "e");
 
-        leftPad.addView(btnUp);
-        leftPad.addView(btnDown);
-        leftPad.addView(btnLeft);
-        leftPad.addView(btnRight);
-        leftPad.addView(btnLeanL);
-        leftPad.addView(btnLeanR);
+        leftPad.addView(btnUp); leftPad.addView(btnDown);
+        leftPad.addView(btnLeft); leftPad.addView(btnRight);
+        leftPad.addView(btnLeanL); leftPad.addView(btnLeanR);
         gameScreenLayout.addView(leftPad, lpLeft);
 
-        // --- RIGHT SIDE: FULL IGI 2 ACTION BUTTONS ---
+        // RIGHT: ACTION BUTTONS
         FrameLayout rightPad = new FrameLayout(this);
         FrameLayout.LayoutParams lpRight = new FrameLayout.LayoutParams(480, 420);
         lpRight.gravity = Gravity.BOTTOM | Gravity.END;
@@ -545,31 +575,24 @@ public class MainActivity extends AppCompatActivity {
         Button btnCrouch = makeCircleBtn("CROUCH", "#4527A0", "#B39DDB", 20, 190, 110);
         Button btnBinoc = makeCircleBtn("BINOC", "#00695C", "#80CBC4", 20, 60, 100);
 
-        // Fire = Left Mouse Click Hold
         btnFire.setOnTouchListener((v, e) -> {
             if (e.getAction() == MotionEvent.ACTION_DOWN) {
-                v.setAlpha(1f);
-                sendXToolCommand("mousedown 1");
+                v.setAlpha(1f); sendXToolCommand("mousedown 1");
             } else if (e.getAction() == MotionEvent.ACTION_UP || e.getAction() == MotionEvent.ACTION_CANCEL) {
-                v.setAlpha(0.72f);
-                sendXToolCommand("mouseup 1");
+                v.setAlpha(0.72f); sendXToolCommand("mouseup 1");
             }
             return true;
         });
 
-        // Scope = Right Mouse Click
         btnScope.setOnClickListener(v -> sendXToolCommand("click 3"));
         btnReload.setOnClickListener(v -> sendXToolCommand("key r"));
         btnJump.setOnClickListener(v -> sendXToolCommand("key space"));
         btnCrouch.setOnClickListener(v -> sendXToolCommand("key c"));
         btnBinoc.setOnClickListener(v -> sendXToolCommand("key b"));
 
-        rightPad.addView(btnFire);
-        rightPad.addView(btnScope);
-        rightPad.addView(btnReload);
-        rightPad.addView(btnJump);
-        rightPad.addView(btnCrouch);
-        rightPad.addView(btnBinoc);
+        rightPad.addView(btnFire); rightPad.addView(btnScope);
+        rightPad.addView(btnReload); rightPad.addView(btnJump);
+        rightPad.addView(btnCrouch); rightPad.addView(btnBinoc);
         gameScreenLayout.addView(rightPad, lpRight);
     }
 
@@ -595,11 +618,9 @@ public class MainActivity extends AppCompatActivity {
     private void bindHoldKey(Button btn, String keyName) {
         btn.setOnTouchListener((v, e) -> {
             if (e.getAction() == MotionEvent.ACTION_DOWN) {
-                v.setAlpha(1f);
-                sendXToolCommand("keydown " + keyName);
+                v.setAlpha(1f); sendXToolCommand("keydown " + keyName);
             } else if (e.getAction() == MotionEvent.ACTION_UP || e.getAction() == MotionEvent.ACTION_CANCEL) {
-                v.setAlpha(0.72f);
-                sendXToolCommand("keyup " + keyName);
+                v.setAlpha(0.72f); sendXToolCommand("keyup " + keyName);
             }
             return true;
         });
@@ -610,9 +631,8 @@ public class MainActivity extends AppCompatActivity {
             try {
                 File xdotool = new File(imageFsDir, "usr/bin/xdotool");
                 if (xdotool.exists()) {
-                    ProcessBuilder pb = new ProcessBuilder("/system/bin/sh", "-c",
-                            "DISPLAY=:0 " + xdotool.getAbsolutePath() + " " + cmd);
-                    pb.start();
+                    new ProcessBuilder("/system/bin/sh", "-c",
+                            "DISPLAY=:0 " + xdotool.getAbsolutePath() + " " + cmd).start();
                 }
             } catch (Exception ignored) {}
         }).start();
@@ -623,8 +643,10 @@ public class MainActivity extends AppCompatActivity {
         if (gameScreenLayout != null) {
             if (gameProcess != null) gameProcess.destroy();
             if (virglProcess != null) virglProcess.destroy();
+            if (xserverProcess != null) xserverProcess.destroy();
             gameScreenLayout = null;
-            buildStepLockedLauncherUI();
+            forceMenuMode = true;
+            buildFirstTimeSetupUI();
         } else {
             super.onBackPressed();
         }
