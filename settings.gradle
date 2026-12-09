@@ -1,16 +1,20 @@
+// settings.gradle (Groovy DSL)
+
 pluginManagement {
     repositories {
-        google()
-        mavenCentral()
+        // 👇 Ye line add karo (sabse pehle)
+        maven { url = uri("https://maven-central-eu.storage-download.googleapis.com/maven2/") }
         gradlePluginPortal()
+        mavenCentral()
     }
 }
+
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
-        google()
+        // 👇 Ye line add karo (sabse pehle)
+        maven { url = uri("https://maven-central-eu.storage-download.googleapis.com/maven2/") }
         mavenCentral()
+        google()
     }
 }
-rootProject.name = "IGI2Launcher"
-include ':app'
