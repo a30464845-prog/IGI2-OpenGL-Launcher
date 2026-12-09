@@ -47,11 +47,7 @@ import java.util.Map;
 public class MainActivity extends AppCompatActivity {
 
     private static final int PICK_FOLDER_CODE = 202;
-
-    // ⚠️ APNA ACTUAL ENGINE ARCHIVE URL YAHAN DAAL
-    // Demo mode hatane ke liye "YOUR_REPO" ko real URL se replace kar
-    private static final String ENGINE_URL =
-            "https://github.com/YOUR_REPO/releases/download/v1/engine.tar.xz";
+    private static final int PICK_ARCHIVE_CODE = 203;
 
     static {
         try {
@@ -193,7 +189,7 @@ public class MainActivity extends AppCompatActivity {
         // --- STEP 1 ---
         step1Badge = makeStepLabel();
         card.addView(step1Badge);
-        btnStep1Install = makeBtn("INSTALL ENGINE (WINE + BOX64)", "#1B5E20", "#4CAF50");
+        btnStep1Install = makeBtn("INSTALL ENGINE (PICK imagefs.txz)", "#1B5E20", "#4CAF50");
         btnStep1Install.setOnClickListener(v -> runStep1Installation());
         card.addView(btnStep1Install, btnLp);
 
@@ -255,7 +251,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     // ============================================================
-    // ✅ STEP 1: ENGINE INSTALLATION WITH LIVE PROGRESS
+    // ✅ STEP 1: USER SE imagefs.txz PICK KARWAO
     // ============================================================
     private void runStep1Installation() {
         if (isInstalling) {
@@ -267,65 +263,79 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
 
+        // File picker kholo — user Download folder se imagefs.txz select karega
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.setType("*/*");
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        try {
+            startActivityForResult(intent, PICK_ARCHIVE_CODE);
+        } catch (Exception e) {
+            Toast.makeText(this, "File picker open nahi hua: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    // ============================================================
+    // ✅ INSTALL FROM PICKED URI
+    // ============================================================
+    private void installFromUri(Uri archiveUri) {
         isInstalling = true;
         btnStep1Install.setEnabled(false);
         btnStep1Install.setText("INSTALLING... PLEASE WAIT");
         btnStep2Folder.setEnabled(false);
         btnStep3Play.setEnabled(false);
         progressBar.setProgress(0);
-        updateProgress(0, "Starting engine installation...");
+        updateProgress(0, "Reading selected archive...");
 
         new Thread(() -> {
             try {
-                updateProgress(3, "Preparing directories...");
-                if (!imageFsDir.exists() && !imageFsDir.mkdirs()) {
-                    throw new Exception("imagefs directory nahi ban payi");
-                }
-                if (!tmpDir.exists() && !tmpDir.mkdirs()) {
-                    throw new Exception("tmp directory nahi ban payi");
-                }
-                Thread.sleep(400);
+                if (!imageFsDir.exists()) imageFsDir.mkdirs();
+                if (!tmpDir.exists()) tmpDir.mkdirs();
 
-                updateProgress(8, "Downloading engine package...");
-                File archive = new File(tmpDir, "engine_archive.bin");
+                // --- URI se archive copy karo ---
+                updateProgress(5, "Copying imagefs.txz...");
+                File archive = new File(tmpDir, "imagefs.txz");
                 if (archive.exists()) archive.delete();
 
-                if (ENGINE_URL.contains("YOUR_REPO")) {
-                    updateProgress(15, "⚠️ Demo mode: no real URL set");
-                    Thread.sleep(1200);
-                } else {
-                    downloadFile(ENGINE_URL, archive);
-                    if (!archive.exists() || archive.length() < 1024) {
-                        throw new Exception("Download fail: file khali hai");
-                    }
+                InputStream in = getContentResolver().openInputStream(archiveUri);
+                if (in == null) throw new Exception("Archive open nahi hui");
+                FileOutputStream out = new FileOutputStream(archive);
+                byte[] buf = new byte[8192];
+                int len;
+                long total = 0;
+                while ((len = in.read(buf)) != -1) {
+                    out.write(buf, 0, len);
+                    total += len;
                 }
+                out.close();
+                in.close();
+
+                if (archive.length() < 1024) throw new Exception("Archive khali hai");
+                updateProgress(20, "Archive copied (" + (archive.length() / 1024 / 1024) + " MB)");
                 Thread.sleep(300);
 
-                if (archive.exists()) {
-                    updateProgress(35, "Extracting engine files...");
-                    extractArchive(archive, imageFsDir);
-                    archive.delete();
-                } else {
-                    // Demo mode — placeholder files (game nahi chalegi)
-                    updateProgress(35, "Demo: creating placeholder engine...");
-                    File wineDir = new File(imageFsDir, "wine/bin");
-                    wineDir.mkdirs();
-                    new File(wineDir, "wine").createNewFile();
-                    new File(wineDir, "wine64").createNewFile();
-                    new File(imageFsDir, "box64").createNewFile();
-                    Thread.sleep(800);
+                // --- Extract ---
+                updateProgress(25, "Extracting imagefs.txz...");
+                extractArchive(archive, imageFsDir);
+                archive.delete();
+
+                // --- Permissions ---
+                updateProgress(85, "Setting executable permissions...");
+                setExecutablePermissions(imageFsDir);
+                Thread.sleep(300);
+
+                // --- Verify ---
+                updateProgress(92, "Verifying engine binaries...");
+                File wineBin = findFileRecursive(imageFsDir, "wine");
+                File box64Bin = findFileRecursive(imageFsDir, "box64");
+
+                if (wineBin == null || box64Bin == null) {
+                    throw new Exception("Extraction ke baad wine/box64 nahi mile. Archive structure check karo.");
                 }
 
-                updateProgress(80, "Setting executable permissions...");
-                setExecutablePermissions(imageFsDir);
-                Thread.sleep(400);
-
-                updateProgress(92, "Finalizing installation...");
                 markerFile.createNewFile();
                 prefs.edit().putBoolean("STEP1_SAVED", true).apply();
-                Thread.sleep(300);
+                updateProgress(100, "✅ Engine installed! wine=" + wineBin.getName() + " box64=" + box64Bin.getName());
 
-                updateProgress(100, "✅ Engine installed successfully!");
                 runOnUiThread(() -> {
                     statusText.setTextColor(Color.parseColor("#4CAF50"));
                     Toast.makeText(this, "Engine install ho gaya!", Toast.LENGTH_LONG).show();
@@ -361,50 +371,9 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
-    private void downloadFile(String urlStr, File outFile) throws Exception {
-        URL url = new URL(urlStr);
-        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-        conn.setConnectTimeout(20000);
-        conn.setReadTimeout(20000);
-        conn.setInstanceFollowRedirects(true);
-        conn.connect();
-
-        int code = conn.getResponseCode();
-        if (code >= 300 && code < 400) {
-            String newUrl = conn.getHeaderField("Location");
-            conn.disconnect();
-            if (newUrl != null) {
-                downloadFile(newUrl, outFile);
-                return;
-            }
-        }
-        if (code != 200) throw new Exception("HTTP " + code);
-
-        int fileLength = conn.getContentLength();
-        InputStream input = new BufferedInputStream(conn.getInputStream());
-        FileOutputStream output = new FileOutputStream(outFile);
-
-        byte[] data = new byte[8192];
-        long total = 0;
-        int count;
-        int lastPercent = -1;
-        while ((count = input.read(data)) != -1) {
-            total += count;
-            output.write(data, 0, count);
-            if (fileLength > 0) {
-                int percent = (int) (total * 100 / fileLength);
-                if (percent != lastPercent && percent % 5 == 0) {
-                    lastPercent = percent;
-                    updateProgress(8 + percent * 22 / 100, "Downloading... " + percent + "%");
-                }
-            }
-        }
-        output.flush();
-        output.close();
-        input.close();
-        conn.disconnect();
-    }
-
+    // ============================================================
+    // ✅ EXTRACTION (XZ + TAR)
+    // ============================================================
     private void extractArchive(File archive, File targetDir) throws Exception {
         if (!targetDir.exists()) targetDir.mkdirs();
         InputStream fileIn = new FileInputStream(archive);
@@ -415,6 +384,7 @@ public class MainActivity extends AppCompatActivity {
         int read = probe.read(magic);
         probe.close();
 
+        // XZ magic bytes: FD 37 7A 58 5A 00
         if (read >= 4 && (magic[0] & 0xFF) == 0xFD && (magic[1] & 0xFF) == 0x37
                 && (magic[2] & 0xFF) == 0x7A && (magic[3] & 0xFF) == 0x58) {
             decompressed = new XZInputStream(fileIn);
@@ -449,7 +419,7 @@ public class MainActivity extends AppCompatActivity {
             }
             count++;
             if (count % 50 == 0) {
-                int p = 35 + Math.min(40, count / 20);
+                int p = 25 + Math.min(55, count / 20);
                 updateProgress(p, "Extracting... " + count + " files");
             }
         }
@@ -473,7 +443,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     // ============================================================
-    // ✅ STEP 3: GAME LAUNCH + SMART ENGINE DETECTION
+    // ✅ STEP 3: GAME LAUNCH
     // ============================================================
     private void startDirectGameSession() {
         File exe = getSavedIGI2Exe();
@@ -583,7 +553,6 @@ public class MainActivity extends AppCompatActivity {
             ProcessBuilder pb = new ProcessBuilder();
             Map<String, String> env = pb.environment();
 
-            // --- OPPO A57 / Mali GPU optimizations ---
             env.put("MESA_GL_VERSION_OVERRIDE", "2.1");
             env.put("MESA_EXTENSION_MAX_YEAR", "2003");
             env.put("BOX64_DYNAREC_BIGBLOCK", "0");
@@ -592,24 +561,14 @@ public class MainActivity extends AppCompatActivity {
             env.put("WINEDEBUG", "-all");
             env.put("BOX64_NOBANNER", "1");
 
-            // 👇 Smart search: imageFsDir mein recursively wine aur box64 dhoondo
             File wineBin = findFileRecursive(imageFsDir, "wine");
             File box64Bin = findFileRecursive(imageFsDir, "box64");
             File winePrefix = new File(imageFsDir, "prefix");
 
             if (liveConsoleLog != null) {
                 liveConsoleLog.append("=== ENGINE DETECTION ===\n");
-                liveConsoleLog.append("imageFsDir: " + imageFsDir.getAbsolutePath() + "\n");
-                liveConsoleLog.append("wine: " + (wineBin != null ? wineBin.getAbsolutePath() : "❌ NOT FOUND") + "\n");
-                liveConsoleLog.append("box64: " + (box64Bin != null ? box64Bin.getAbsolutePath() : "❌ NOT FOUND") + "\n");
-                if (wineBin != null) {
-                    liveConsoleLog.append("wine executable: " + wineBin.canExecute() + "\n");
-                    liveConsoleLog.append("wine size: " + wineBin.length() + " bytes\n");
-                }
-                if (box64Bin != null) {
-                    liveConsoleLog.append("box64 executable: " + box64Bin.canExecute() + "\n");
-                    liveConsoleLog.append("box64 size: " + box64Bin.length() + " bytes\n");
-                }
+                liveConsoleLog.append("wine: " + (wineBin != null ? wineBin.getAbsolutePath() : "NOT FOUND") + "\n");
+                liveConsoleLog.append("box64: " + (box64Bin != null ? box64Bin.getAbsolutePath() : "NOT FOUND") + "\n");
             }
 
             if (wineBin != null && box64Bin != null && wineBin.canExecute() && box64Bin.canExecute()) {
@@ -618,21 +577,10 @@ public class MainActivity extends AppCompatActivity {
                         exe.getAbsolutePath());
                 if (!winePrefix.exists()) winePrefix.mkdirs();
                 env.put("WINEPREFIX", winePrefix.getAbsolutePath());
-                if (liveConsoleLog != null) {
-                    liveConsoleLog.append("✅ Launching IGI 2...\n");
-                }
+                if (liveConsoleLog != null) liveConsoleLog.append("✅ Launching IGI 2...\n");
             } else {
-                // Detailed error
-                StringBuilder msg = new StringBuilder();
-                msg.append("❌ ENGINE BINARIES NOT FOUND\n\n");
-                msg.append("imageFsDir: ").append(imageFsDir.getAbsolutePath()).append("\n\n");
-                msg.append("Possible reasons:\n");
-                msg.append("1. Step 1 demo mode mein chala (ENGINE_URL mein YOUR_REPO hai)\n");
-                msg.append("2. Archive extract nahi hua\n");
-                msg.append("3. Binaries non-executable hain\n\n");
-                msg.append("imageFsDir contents:\n");
                 if (liveConsoleLog != null) {
-                    liveConsoleLog.append(msg.toString());
+                    liveConsoleLog.append("❌ Engine binaries not found ya non-executable\n");
                     listFilesRecursive(imageFsDir, "");
                 }
                 return;
@@ -649,9 +597,7 @@ public class MainActivity extends AppCompatActivity {
                     while ((line = reader.readLine()) != null) {
                         final String l = line;
                         runOnUiThread(() -> {
-                            if (liveConsoleLog != null) {
-                                liveConsoleLog.append(l + "\n");
-                            }
+                            if (liveConsoleLog != null) liveConsoleLog.append(l + "\n");
                         });
                     }
                 } catch (Exception ignored) {}
@@ -665,12 +611,10 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    // Recursively file dhoondo (exact naam match, executable prefer karo)
     private File findFileRecursive(File dir, String name) {
         if (dir == null || !dir.exists()) return null;
         List<File> candidates = new ArrayList<>();
         collectFilesRecursive(dir, name, candidates);
-        // Pehle executable files prefer karo
         for (File f : candidates) {
             if (f.canExecute()) return f;
         }
@@ -690,7 +634,6 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
-    // File tree log karo
     private void listFilesRecursive(File dir, String indent) {
         if (dir == null || !dir.exists()) {
             if (liveConsoleLog != null) liveConsoleLog.append(indent + "[MISSING]\n");
@@ -708,7 +651,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     // ============================================================
-    // ✅ STATE UPDATE — Step 2 yahan enable hota hai
+    // ✅ STATE UPDATE
     // ============================================================
     private void updateProfessionalStates() {
         boolean s1 = isStep1Saved();
@@ -732,11 +675,10 @@ public class MainActivity extends AppCompatActivity {
             if (btnStep1Install.getText().toString().contains("RETRY")) {
                 btnStep1Install.setText("RETRY ENGINE INSTALL");
             } else {
-                btnStep1Install.setText("INSTALL ENGINE (WINE + BOX64)");
+                btnStep1Install.setText("INSTALL ENGINE (PICK imagefs.txz)");
             }
         }
 
-        // STEP 2 — Step 1 ke baad enable
         if (s1) {
             step2Badge.setText(s2 ? "✅ STEP 2: GAME FOLDER LINKED" : "❌ STEP 2: SELECT GAME FOLDER");
             step2Badge.setTextColor(s2 ? Color.parseColor("#4CAF50") : Color.RED);
@@ -812,6 +754,15 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+
+        // Step 1: imagefs.txz pick
+        if (requestCode == PICK_ARCHIVE_CODE && resultCode == RESULT_OK && data != null) {
+            Uri archiveUri = data.getData();
+            if (archiveUri != null) installFromUri(archiveUri);
+            return;
+        }
+
+        // Step 2: game folder pick
         if (requestCode == PICK_FOLDER_CODE && resultCode == RESULT_OK && data != null) {
             Uri treeUri = data.getData();
             if (treeUri != null) {
