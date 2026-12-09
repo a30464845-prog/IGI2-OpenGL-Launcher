@@ -1,6 +1,5 @@
 package com.igi2.launcher;
 
-import android.app.Activity;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
@@ -24,12 +23,32 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
+
+import com.github.luben.zstd.ZstdInputStream;
+
+import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
+import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
+import org.tukaani.xz.XZInputStream;
+
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
+import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.util.Map;
 
 public class MainActivity extends AppCompatActivity {
 
     private static final int PICK_FOLDER_CODE = 202;
+
+    // 👇 Apna actual engine archive URL yahan daal
+    private static final String ENGINE_URL =
+            "https://github.com/YOUR_REPO/releases/download/v1/engine.tar.xz";
 
     static {
         try {
@@ -50,6 +69,7 @@ public class MainActivity extends AppCompatActivity {
     private SharedPreferences prefs;
     private String gameFolderPath = "";
     private boolean isGameRunning = false;
+    private volatile boolean isInstalling = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -65,7 +85,6 @@ public class MainActivity extends AppCompatActivity {
 
         checkStoragePermission();
 
-        // Agar game already chal raha hai to game screen dikhao
         if (isGameRunning && gameScreenLayout != null) {
             setContentView(gameScreenLayout);
             return;
@@ -159,6 +178,7 @@ public class MainActivity extends AppCompatActivity {
         statusText.setTextSize(11.5f);
         statusText.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
         statusText.setPadding(0, 6, 0, 12);
+        statusText.setTextColor(Color.parseColor("#FFC107"));
         card.addView(statusText);
 
         LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(
@@ -207,6 +227,10 @@ public class MainActivity extends AppCompatActivity {
         resetBtn.setGravity(Gravity.CENTER);
         resetBtn.setPadding(0, 8, 0, 0);
         resetBtn.setOnClickListener(v -> {
+            if (isInstalling) {
+                Toast.makeText(this, "Install chal raha hai, ruko!", Toast.LENGTH_SHORT).show();
+                return;
+            }
             prefs.edit().clear().apply();
             if (markerFile.exists()) markerFile.delete();
             deleteRecursive(imageFsDir);
@@ -222,25 +246,362 @@ public class MainActivity extends AppCompatActivity {
         updateProfessionalStates();
     }
 
-    // FIX: Duplicate method hata kar ek clean method banaya
+    // ============================================================
+    // ✅ STEP 1: ENGINE INSTALLATION WITH LIVE PROGRESS
+    // ============================================================
+    private void runStep1Installation() {
+        if (isInstalling) {
+            Toast.makeText(this, "Install already chal raha hai!", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (isStep1Saved()) {
+            Toast.makeText(this, "Engine already installed!", Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        isInstalling = true;
+        btnStep1Install.setEnabled(false);
+        btnStep1Install.setText("INSTALLING... PLEASE WAIT");
+        btnStep2Folder.setEnabled(false);
+        btnStep3Play.setEnabled(false);
+        progressBar.setProgress(0);
+        updateProgress(0, "Starting engine installation...");
+
+        new Thread(() -> {
+            try {
+                // --- Step A: Directories ---
+                updateProgress(3, "Preparing directories...");
+                if (!imageFsDir.exists() && !imageFsDir.mkdirs()) {
+                    throw new Exception("imagefs directory nahi ban payi");
+                }
+                if (!tmpDir.exists() && !tmpDir.mkdirs()) {
+                    throw new Exception("tmp directory nahi ban payi");
+                }
+                Thread.sleep(400);
+
+                // --- Step B: Download ---
+                updateProgress(8, "Downloading engine package...");
+                File archive = new File(tmpDir, "engine_archive.bin");
+                if (archive.exists()) archive.delete();
+
+                if (ENGINE_URL.contains("YOUR_REPO")) {
+                    // Demo mode — koi real URL set nahi hai
+                    updateProgress(15, "Demo mode: skipping download...");
+                    Thread.sleep(1200);
+                } else {
+                    downloadFile(ENGINE_URL, archive);
+                    if (!archive.exists() || archive.length() < 1024) {
+                        throw new Exception("Download fail: file khali hai");
+                    }
+                }
+                Thread.sleep(300);
+
+                // --- Step C: Extract ---
+                if (archive.exists()) {
+                    updateProgress(35, "Extracting engine files...");
+                    extractArchive(archive, imageFsDir);
+                    archive.delete();
+                } else {
+                    // Demo mode — dummy files bana rahe hain taaki step 1 pass ho
+                    updateProgress(35, "Demo: creating placeholder engine...");
+                    File wineDir = new File(imageFsDir, "wine");
+                    wineDir.mkdirs();
+                    new File(wineDir, "wine64").createNewFile();
+                    new File(imageFsDir, "box64").createNewFile();
+                    Thread.sleep(800);
+                }
+
+                // --- Step D: Permissions ---
+                updateProgress(80, "Setting executable permissions...");
+                setExecutablePermissions(imageFsDir);
+                Thread.sleep(400);
+
+                // --- Step E: Marker ---
+                updateProgress(92, "Finalizing installation...");
+                markerFile.createNewFile();
+                prefs.edit().putBoolean("STEP1_SAVED", true).apply();
+                Thread.sleep(300);
+
+                // --- Done ---
+                updateProgress(100, "✅ Engine installed successfully!");
+                runOnUiThread(() -> {
+                    statusText.setTextColor(Color.parseColor("#4CAF50"));
+                    Toast.makeText(this, "Engine install ho gaya!", Toast.LENGTH_LONG).show();
+                    isInstalling = false;
+                    updateProfessionalStates();
+                });
+
+            } catch (Exception e) {
+                e.printStackTrace();
+                final String err = (e.getMessage() == null) ? e.toString() : e.getMessage();
+                runOnUiThread(() -> {
+                    isInstalling = false;
+                    progressBar.setProgress(0);
+                    statusText.setTextColor(Color.RED);
+                    statusText.setText("❌ Install fail: " + err);
+                    btnStep1Install.setEnabled(true);
+                    btnStep1Install.setText("RETRY ENGINE INSTALL");
+                    btnStep2Folder.setEnabled(true);
+                    Toast.makeText(this, "Install fail: " + err, Toast.LENGTH_LONG).show();
+                    updateProfessionalStates();
+                });
+            }
+        }).start();
+    }
+
+    private void updateProgress(int percent, String message) {
+        runOnUiThread(() -> {
+            progressBar.setProgress(percent);
+            statusText.setText(message);
+            statusText.setTextColor(percent >= 100
+                    ? Color.parseColor("#4CAF50")
+                    : Color.parseColor("#FFC107"));
+        });
+    }
+
+    private void downloadFile(String urlStr, File outFile) throws Exception {
+        URL url = new URL(urlStr);
+        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+        conn.setConnectTimeout(20000);
+        conn.setReadTimeout(20000);
+        conn.setInstanceFollowRedirects(true);
+        conn.connect();
+
+        int code = conn.getResponseCode();
+        if (code >= 300 && code < 400) {
+            String newUrl = conn.getHeaderField("Location");
+            conn.disconnect();
+            if (newUrl != null) {
+                downloadFile(newUrl, outFile);
+                return;
+            }
+        }
+        if (code != 200) throw new Exception("HTTP " + code);
+
+        int fileLength = conn.getContentLength();
+        InputStream input = new BufferedInputStream(conn.getInputStream());
+        FileOutputStream output = new FileOutputStream(outFile);
+
+        byte[] data = new byte[8192];
+        long total = 0;
+        int count;
+        int lastPercent = -1;
+        while ((count = input.read(data)) != -1) {
+            total += count;
+            output.write(data, 0, count);
+            if (fileLength > 0) {
+                int percent = (int) (total * 100 / fileLength);
+                if (percent != lastPercent && percent % 5 == 0) {
+                    lastPercent = percent;
+                    updateProgress(8 + percent * 22 / 100, "Downloading... " + percent + "%");
+                }
+            }
+        }
+        output.flush();
+        output.close();
+        input.close();
+        conn.disconnect();
+    }
+
+    private void extractArchive(File archive, File targetDir) throws Exception {
+        if (!targetDir.exists()) targetDir.mkdirs();
+        InputStream fileIn = new FileInputStream(archive);
+        InputStream decompressed;
+
+        String name = archive.getName().toLowerCase();
+        // Magic bytes se detect karo — naam par bharosa mat karo
+        FileInputStream probe = new FileInputStream(archive);
+        byte[] magic = new byte[6];
+        int read = probe.read(magic);
+        probe.close();
+
+        if (read >= 4 && (magic[0] & 0xFF) == 0xFD && (magic[1] & 0xFF) == 0x37
+                && (magic[2] & 0xFF) == 0x7A && (magic[3] & 0xFF) == 0x58) {
+            decompressed = new XZInputStream(fileIn);
+        } else if (read >= 4 && (magic[0] & 0xFF) == 0x28 && (magic[1] & 0xFF) == 0xB5
+                && (magic[2] & 0xFF) == 0x2F && (magic[3] & 0xFF) == 0xFD) {
+            decompressed = new ZstdInputStream(fileIn);
+        } else {
+            decompressed = fileIn;
+        }
+
+        TarArchiveInputStream tarIn = new TarArchiveInputStream(
+                new BufferedInputStream(decompressed));
+        TarArchiveEntry entry;
+        int count = 0;
+        while ((entry = tarIn.getNextTarEntry()) != null) {
+            File outFile = new File(targetDir, entry.getName());
+            if (!outFile.getCanonicalPath().startsWith(targetDir.getCanonicalPath())) {
+                continue;
+            }
+            if (entry.isDirectory()) {
+                outFile.mkdirs();
+            } else {
+                outFile.getParentFile().mkdirs();
+                FileOutputStream fos = new FileOutputStream(outFile);
+                byte[] buf = new byte[8192];
+                int len;
+                while ((len = tarIn.read(buf)) != -1) fos.write(buf, 0, len);
+                fos.close();
+                if ((entry.getMode() & 0111) != 0) {
+                    outFile.setExecutable(true, false);
+                }
+            }
+            count++;
+            if (count % 50 == 0) {
+                int p = 35 + Math.min(40, count / 20);
+                updateProgress(p, "Extracting... " + count + " files");
+            }
+        }
+        tarIn.close();
+    }
+
+    private void setExecutablePermissions(File dir) {
+        File[] files = dir.listFiles();
+        if (files == null) return;
+        for (File f : files) {
+            if (f.isDirectory()) {
+                setExecutablePermissions(f);
+            } else {
+                String n = f.getName().toLowerCase();
+                if (n.contains("wine") || n.contains("box64")
+                        || n.endsWith(".sh") || n.endsWith(".so")) {
+                    f.setExecutable(true, false);
+                }
+            }
+        }
+    }
+
+    // ============================================================
+    // ✅ STEP 3: GAME LAUNCH WITH SURFACEVIEW
+    // ============================================================
+    private void startDirectGameSession() {
+        File exe = getSavedIGI2Exe();
+        if (exe == null) return;
+
+        isGameRunning = true;
+
+        gameScreenLayout = new FrameLayout(this);
+        SurfaceView surfaceView = new SurfaceView(this);
+        gameScreenLayout.addView(surfaceView, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        liveConsoleLog = new TextView(this);
+        liveConsoleLog.setTextColor(Color.GREEN);
+        liveConsoleLog.setTextSize(10);
+        liveConsoleLog.setPadding(16, 16, 16, 16);
+        liveConsoleLog.setBackgroundColor(Color.argb(180, 0, 0, 0));
+        FrameLayout.LayoutParams logParams = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, 350);
+        logParams.gravity = Gravity.BOTTOM;
+        gameScreenLayout.addView(liveConsoleLog, logParams);
+
+        setContentView(gameScreenLayout);
+        hideSystemUI();
+
+        surfaceView.getHolder().addCallback(new SurfaceHolder.Callback() {
+            @Override
+            public void surfaceCreated(SurfaceHolder holder) {
+                launchGameProcess(exe, holder.getSurface());
+            }
+            @Override
+            public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {}
+            @Override
+            public void surfaceDestroyed(SurfaceHolder holder) {}
+        });
+    }
+
+    private void launchGameProcess(File exe, android.view.Surface surface) {
+        try {
+            ProcessBuilder pb = new ProcessBuilder();
+            Map<String, String> env = pb.environment();
+
+            // --- 3GB RAM / OPPO A57 optimizations ---
+            env.put("BOX64_DYNAREC_BIGBLOCK", "1");
+            env.put("BOX64_DYNAREC_STRONGMEM", "1");
+            env.put("BOX64_DYNAREC_SAFEFLAGS", "0");
+            env.put("BOX64_DYNAREC_FASTNAN", "1");
+            env.put("BOX64_DYNAREC_FASTROUND", "1");
+            env.put("MESA_GL_VERSION_OVERRIDE", "2.1");
+            env.put("MESA_EXTENSION_MAX_YEAR", "2003");
+            env.put("BOX64_NOBANNER", "1");
+            env.put("WINEDEBUG", "-all");
+
+            // 👇 Apne engine ke actual path yahan daal
+            File wineBin = new File(imageFsDir, "wine/bin/wine");
+            File box64Bin = new File(imageFsDir, "box64");
+            File winePrefix = new File(imageFsDir, "prefix");
+
+            if (wineBin.exists() && box64Bin.exists()) {
+                pb.command(box64Bin.getAbsolutePath(),
+                        wineBin.getAbsolutePath(),
+                        exe.getAbsolutePath());
+                env.put("WINEPREFIX", winePrefix.getAbsolutePath());
+            } else {
+                // Demo mode — sirf log dikhane ke liye
+                pb.command("sh", "-c",
+                        "echo 'Engine binaries not found at expected paths.'; "
+                                + "echo 'Please configure wineBin/box64Bin paths.'; "
+                                + "sleep 3");
+            }
+            pb.redirectErrorStream(true);
+
+            gameProcess = pb.start();
+
+            new Thread(() -> {
+                try {
+                    BufferedReader reader = new BufferedReader(
+                            new InputStreamReader(gameProcess.getInputStream()));
+                    String line;
+                    while ((line = reader.readLine()) != null) {
+                        final String l = line;
+                        runOnUiThread(() -> {
+                            if (liveConsoleLog != null) {
+                                liveConsoleLog.append(l + "\n");
+                                if (consoleScroll != null) consoleScroll.fullScroll(View.FOCUS_DOWN);
+                            }
+                        });
+                    }
+                } catch (Exception ignored) {}
+            }).start();
+
+        } catch (Exception e) {
+            e.printStackTrace();
+            final String err = e.getMessage();
+            runOnUiThread(() -> Toast.makeText(this, "Launch Error: " + err, Toast.LENGTH_LONG).show());
+            isGameRunning = false;
+        }
+    }
+
+    // ============================================================
+    // ✅ STATE UPDATE
+    // ============================================================
     private void updateProfessionalStates() {
         boolean s1 = isStep1Saved();
         File exe = getSavedIGI2Exe();
         boolean s2 = s1 && (exe != null);
 
-        // Step 1 Badge
         if (s1) {
             step1Badge.setText("✅ STEP 1: ENGINE INSTALLED");
             step1Badge.setTextColor(Color.parseColor("#4CAF50"));
             btnStep1Install.setEnabled(false);
             btnStep1Install.setText("ENGINE READY");
+        } else if (isInstalling) {
+            step1Badge.setText("⏳ STEP 1: INSTALLING...");
+            step1Badge.setTextColor(Color.parseColor("#FFC107"));
+            btnStep1Install.setEnabled(false);
+            btnStep1Install.setText("INSTALLING... PLEASE WAIT");
         } else {
             step1Badge.setText("❌ STEP 1: INSTALL ENGINE");
             step1Badge.setTextColor(Color.RED);
             btnStep1Install.setEnabled(true);
+            if (btnStep1Install.getText().toString().contains("RETRY")) {
+                btnStep1Install.setText("RETRY ENGINE INSTALL");
+            } else {
+                btnStep1Install.setText("INSTALL ENGINE (WINE + BOX64)");
+            }
         }
 
-        // Step 2 Badge
         if (s2) {
             step2Badge.setText("✅ STEP 2: GAME FOLDER LINKED");
             step2Badge.setTextColor(Color.parseColor("#4CAF50"));
@@ -248,9 +609,9 @@ public class MainActivity extends AppCompatActivity {
         } else {
             step2Badge.setText("❌ STEP 2: SELECT GAME FOLDER");
             step2Badge.setTextColor(Color.RED);
+            btnStep2Folder.setText("SELECT IGI 2 FOLDER (igi2.exe)");
         }
 
-        // Step 3 Badge
         if (s2) {
             step3Badge.setText("✅ STEP 3: READY TO PLAY");
             step3Badge.setTextColor(Color.parseColor("#4CAF50"));
@@ -261,8 +622,16 @@ public class MainActivity extends AppCompatActivity {
             btnStep3Play.setEnabled(false);
         }
 
-        progressBar.setProgress(s1 ? (s2 ? 100 : 50) : 0);
-        statusText.setText(s1 ? (s2 ? "Ready! Touch controls active." : "Engine installed. Select game folder.") : "Please install engine first.");
+        if (!isInstalling) {
+            progressBar.setProgress(s1 ? (s2 ? 100 : 50) : 0);
+            if (s1) {
+                statusText.setText(s2 ? "Ready! Touch controls active." : "Engine installed. Select game folder.");
+                statusText.setTextColor(Color.parseColor("#81C784"));
+            } else {
+                statusText.setText("Please install engine first.");
+                statusText.setTextColor(Color.GRAY);
+            }
+        }
     }
 
     private TextView makeStepLabel() {
@@ -288,120 +657,11 @@ public class MainActivity extends AppCompatActivity {
         return b;
     }
 
-    // --- Yahan se neeche wale methods missing the, maine add kiye hain ---
-
-    private void runStep1Installation() {
-        // Placeholder: Yahan tu apna extraction/installation logic daal
-        // Jaise Zstd/XZ extract karna imageFs mein
-        Toast.makeText(this, "Installing Engine... (Implement your extraction logic here)", Toast.LENGTH_SHORT).show();
-        
-        // Demo ke liye marker file bana rahe hain
-        try {
-            if (!imageFsDir.exists()) imageFsDir.mkdirs();
-            markerFile.createNewFile();
-            prefs.edit().putBoolean("STEP1_SAVED", true).apply();
-            updateProfessionalStates();
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
-    }
-
-    // FIX: Ye method missing tha, iske bina game launch nahi hoga
-    private void startDirectGameSession() {
-        File exe = getSavedIGI2Exe();
-        if (exe == null) return;
-
-        isGameRunning = true;
-        
-        // 1. Game ke liye SurfaceView wala layout banao
-        gameScreenLayout = new FrameLayout(this);
-        SurfaceView surfaceView = new SurfaceView(this);
-        gameScreenLayout.addView(surfaceView, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-
-        // 2. Console log overlay (chhota sa)
-        liveConsoleLog = new TextView(this);
-        liveConsoleLog.setTextColor(Color.GREEN);
-        liveConsoleLog.setTextSize(10);
-        liveConsoleLog.setPadding(10, 10, 10, 10);
-        FrameLayout.LayoutParams logParams = new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, 200);
-        logParams.gravity = Gravity.BOTTOM;
-        gameScreenLayout.addView(liveConsoleLog, logParams);
-
-        setContentView(gameScreenLayout);
-        hideSystemUI();
-
-        // 3. Surface ready hone par game process start karo
-        surfaceView.getHolder().addCallback(new SurfaceHolder.Callback() {
-            @Override
-            public void surfaceCreated(SurfaceHolder holder) {
-                launchGameProcess(exe, holder.getSurface());
-            }
-            @Override
-            public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {}
-            @Override
-            public void surfaceDestroyed(SurfaceHolder holder) {}
-        });
-    }
-
-    private void launchGameProcess(File exe, android.view.Surface surface) {
-        // Yahan actual command build karni hai.
-        // 3GB RAM optimization: Box64 env vars set karo.
-        try {
-            ProcessBuilder pb = new ProcessBuilder();
-            Map<String, String> env = pb.environment();
-            
-            // --- 3GB RAM / Performance Optimization ---
-            env.put("BOX64_DYNAREC_BIGBLOCK", "2"); // Balanced
-            env.put("BOX64_DYNAREC_STRONGMEM", "1"); // Stability
-            env.put("BOX64_DYNAREC_SAFEFLAGS", "0"); // Speed
-            env.put("MESA_GL_VERSION_OVERRIDE", "2.1"); // OpenGL 2.1 force karo
-            env.put("MESA_EXTENSION_MAX_YEAR", "2003"); // Old games ke liye
-            env.put("BOX64_NOBANNER", "1");
-            
-            // Command example (tujhe apne engine ke hisaab se path adjust karna hoga)
-            // Ye sirf ek dummy command hai, actual wine/box64 command yahan aayegi
-            pb.command("echo", "Launching IGI 2 with optimized settings...");
-            pb.redirectErrorStream(true);
-            
-            gameProcess = pb.start();
-            
-            // Log reader thread
-            new Thread(() -> {
-                try {
-                    java.io.BufferedReader reader = new java.io.BufferedReader(
-                            new java.io.InputStreamReader(gameProcess.getInputStream()));
-                    String line;
-                    while ((line = reader.readLine()) != null) {
-                        final String l = line;
-                        runOnUiThread(() -> {
-                            if (liveConsoleLog != null) {
-                                liveConsoleLog.append(l + "\n");
-                                // Scroll to bottom
-                                if (consoleScroll != null) consoleScroll.fullScroll(View.FOCUS_DOWN);
-                            }
-                        });
-                    }
-                } catch (Exception e) {
-                    e.printStackTrace();
-                }
-            }).start();
-            
-        } catch (Exception e) {
-            e.printStackTrace();
-            runOnUiThread(() -> Toast.makeText(this, "Launch Error: " + e.getMessage(), Toast.LENGTH_LONG).show());
-            isGameRunning = false;
-        }
-    }
-
     private void deleteRecursive(File fileOrDirectory) {
         if (fileOrDirectory.isDirectory()) {
             File[] children = fileOrDirectory.listFiles();
             if (children != null) {
-                for (File child : children) {
-                    deleteRecursive(child);
-                }
+                for (File child : children) deleteRecursive(child);
             }
         }
         fileOrDirectory.delete();
@@ -413,7 +673,6 @@ public class MainActivity extends AppCompatActivity {
         if (requestCode == PICK_FOLDER_CODE && resultCode == RESULT_OK && data != null) {
             Uri treeUri = data.getData();
             if (treeUri != null) {
-                // Simplified path extraction (production mein proper handling chahiye)
                 String path = treeUri.getPath();
                 if (path != null && path.contains(":")) {
                     String extractedPath = path.split(":")[1];
@@ -429,8 +688,9 @@ public class MainActivity extends AppCompatActivity {
     @Override
     public void onBackPressed() {
         if (isGameRunning) {
-            // Game chal raha hai to back button se exit mat hone do
             Toast.makeText(this, "Game is running. Press Home to minimize.", Toast.LENGTH_SHORT).show();
+        } else if (isInstalling) {
+            Toast.makeText(this, "Install chal raha hai, please wait!", Toast.LENGTH_SHORT).show();
         } else {
             super.onBackPressed();
         }
