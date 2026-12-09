@@ -40,13 +40,16 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 
 public class MainActivity extends AppCompatActivity {
 
     private static final int PICK_FOLDER_CODE = 202;
 
-    // 👇 Apna actual engine archive URL yahan daal (demo mode hatane ke liye)
+    // ⚠️ APNA ACTUAL ENGINE ARCHIVE URL YAHAN DAAL
+    // Demo mode hatane ke liye "YOUR_REPO" ko real URL se replace kar
     private static final String ENGINE_URL =
             "https://github.com/YOUR_REPO/releases/download/v1/engine.tar.xz";
 
@@ -62,7 +65,6 @@ public class MainActivity extends AppCompatActivity {
 
     private FrameLayout gameScreenLayout;
     private TextView liveConsoleLog;
-    private ScrollView consoleScroll;
     private Process gameProcess;
 
     private File imageFsDir, tmpDir, markerFile;
@@ -289,7 +291,7 @@ public class MainActivity extends AppCompatActivity {
                 if (archive.exists()) archive.delete();
 
                 if (ENGINE_URL.contains("YOUR_REPO")) {
-                    updateProgress(15, "Demo mode: skipping download...");
+                    updateProgress(15, "⚠️ Demo mode: no real URL set");
                     Thread.sleep(1200);
                 } else {
                     downloadFile(ENGINE_URL, archive);
@@ -304,9 +306,11 @@ public class MainActivity extends AppCompatActivity {
                     extractArchive(archive, imageFsDir);
                     archive.delete();
                 } else {
+                    // Demo mode — placeholder files (game nahi chalegi)
                     updateProgress(35, "Demo: creating placeholder engine...");
-                    File wineDir = new File(imageFsDir, "wine");
+                    File wineDir = new File(imageFsDir, "wine/bin");
                     wineDir.mkdirs();
+                    new File(wineDir, "wine").createNewFile();
                     new File(wineDir, "wine64").createNewFile();
                     new File(imageFsDir, "box64").createNewFile();
                     Thread.sleep(800);
@@ -326,7 +330,7 @@ public class MainActivity extends AppCompatActivity {
                     statusText.setTextColor(Color.parseColor("#4CAF50"));
                     Toast.makeText(this, "Engine install ho gaya!", Toast.LENGTH_LONG).show();
                     isInstalling = false;
-                    updateProfessionalStates(); // 👈 Step 2 ko enable karta hai
+                    updateProfessionalStates();
                 });
 
             } catch (Exception e) {
@@ -406,7 +410,6 @@ public class MainActivity extends AppCompatActivity {
         InputStream fileIn = new FileInputStream(archive);
         InputStream decompressed;
 
-        // Magic bytes se detect karo
         FileInputStream probe = new FileInputStream(archive);
         byte[] magic = new byte[6];
         int read = probe.read(magic);
@@ -461,7 +464,7 @@ public class MainActivity extends AppCompatActivity {
                 setExecutablePermissions(f);
             } else {
                 String n = f.getName().toLowerCase();
-                if (n.contains("wine") || n.contains("box64")
+                if (n.equals("wine") || n.equals("wine64") || n.equals("box64")
                         || n.endsWith(".sh") || n.endsWith(".so")) {
                     f.setExecutable(true, false);
                 }
@@ -470,7 +473,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     // ============================================================
-    // ✅ STEP 3: GAME LAUNCH + TOUCH CONTROLS
+    // ✅ STEP 3: GAME LAUNCH + SMART ENGINE DETECTION
     // ============================================================
     private void startDirectGameSession() {
         File exe = getSavedIGI2Exe();
@@ -483,10 +486,8 @@ public class MainActivity extends AppCompatActivity {
         gameScreenLayout.addView(surfaceView, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-        // --- Basic Touch Controls Overlay ---
         addTouchControls(gameScreenLayout);
 
-        // --- Live Console Log ---
         liveConsoleLog = new TextView(this);
         liveConsoleLog.setTextColor(Color.GREEN);
         liveConsoleLog.setTextSize(10);
@@ -512,9 +513,7 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
-    // Basic touch controls: D-Pad + Fire + Reload
     private void addTouchControls(FrameLayout parent) {
-        // D-Pad (bottom-left)
         LinearLayout dpad = new LinearLayout(this);
         dpad.setOrientation(LinearLayout.VERTICAL);
         dpad.setGravity(Gravity.CENTER);
@@ -535,21 +534,18 @@ public class MainActivity extends AppCompatActivity {
 
         parent.addView(dpad, dpadParams);
 
-        // Fire button (bottom-right)
         Button btnFire = makeControlBtn("FIRE");
         FrameLayout.LayoutParams fireParams = new FrameLayout.LayoutParams(180, 180);
         fireParams.gravity = Gravity.BOTTOM | Gravity.END;
         fireParams.setMargins(0, 0, 60, 60);
         parent.addView(btnFire, fireParams);
 
-        // Reload button (above fire)
         Button btnReload = makeControlBtn("R");
         FrameLayout.LayoutParams reloadParams = new FrameLayout.LayoutParams(110, 110);
         reloadParams.gravity = Gravity.BOTTOM | Gravity.END;
         reloadParams.setMargins(0, 0, 240, 240);
         parent.addView(btnReload, reloadParams);
 
-        // Simple touch forwarding (demo — actual input injection ke liye InputControls chahiye)
         View.OnTouchListener dummy = (v, event) -> {
             if (event.getAction() == MotionEvent.ACTION_DOWN) {
                 v.setAlpha(0.5f);
@@ -587,7 +583,7 @@ public class MainActivity extends AppCompatActivity {
             ProcessBuilder pb = new ProcessBuilder();
             Map<String, String> env = pb.environment();
 
-            // --- OPPO A57 / Mali GPU ke liye optimized ---
+            // --- OPPO A57 / Mali GPU optimizations ---
             env.put("MESA_GL_VERSION_OVERRIDE", "2.1");
             env.put("MESA_EXTENSION_MAX_YEAR", "2003");
             env.put("BOX64_DYNAREC_BIGBLOCK", "0");
@@ -596,21 +592,50 @@ public class MainActivity extends AppCompatActivity {
             env.put("WINEDEBUG", "-all");
             env.put("BOX64_NOBANNER", "1");
 
-            // 👇 Apne engine ke actual paths (Step 1 mein extract hue)
-            File wineBin = new File(imageFsDir, "wine/bin/wine");
-            File box64Bin = new File(imageFsDir, "box64");
+            // 👇 Smart search: imageFsDir mein recursively wine aur box64 dhoondo
+            File wineBin = findFileRecursive(imageFsDir, "wine");
+            File box64Bin = findFileRecursive(imageFsDir, "box64");
             File winePrefix = new File(imageFsDir, "prefix");
 
-            if (wineBin.exists() && box64Bin.exists()) {
+            if (liveConsoleLog != null) {
+                liveConsoleLog.append("=== ENGINE DETECTION ===\n");
+                liveConsoleLog.append("imageFsDir: " + imageFsDir.getAbsolutePath() + "\n");
+                liveConsoleLog.append("wine: " + (wineBin != null ? wineBin.getAbsolutePath() : "❌ NOT FOUND") + "\n");
+                liveConsoleLog.append("box64: " + (box64Bin != null ? box64Bin.getAbsolutePath() : "❌ NOT FOUND") + "\n");
+                if (wineBin != null) {
+                    liveConsoleLog.append("wine executable: " + wineBin.canExecute() + "\n");
+                    liveConsoleLog.append("wine size: " + wineBin.length() + " bytes\n");
+                }
+                if (box64Bin != null) {
+                    liveConsoleLog.append("box64 executable: " + box64Bin.canExecute() + "\n");
+                    liveConsoleLog.append("box64 size: " + box64Bin.length() + " bytes\n");
+                }
+            }
+
+            if (wineBin != null && box64Bin != null && wineBin.canExecute() && box64Bin.canExecute()) {
                 pb.command(box64Bin.getAbsolutePath(),
                         wineBin.getAbsolutePath(),
                         exe.getAbsolutePath());
+                if (!winePrefix.exists()) winePrefix.mkdirs();
                 env.put("WINEPREFIX", winePrefix.getAbsolutePath());
+                if (liveConsoleLog != null) {
+                    liveConsoleLog.append("✅ Launching IGI 2...\n");
+                }
             } else {
-                pb.command("sh", "-c",
-                        "echo 'Engine binaries not found.'; "
-                                + "echo 'Step 1 mein actual engine archive install karo.'; "
-                                + "sleep 5");
+                // Detailed error
+                StringBuilder msg = new StringBuilder();
+                msg.append("❌ ENGINE BINARIES NOT FOUND\n\n");
+                msg.append("imageFsDir: ").append(imageFsDir.getAbsolutePath()).append("\n\n");
+                msg.append("Possible reasons:\n");
+                msg.append("1. Step 1 demo mode mein chala (ENGINE_URL mein YOUR_REPO hai)\n");
+                msg.append("2. Archive extract nahi hua\n");
+                msg.append("3. Binaries non-executable hain\n\n");
+                msg.append("imageFsDir contents:\n");
+                if (liveConsoleLog != null) {
+                    liveConsoleLog.append(msg.toString());
+                    listFilesRecursive(imageFsDir, "");
+                }
+                return;
             }
             pb.redirectErrorStream(true);
 
@@ -626,7 +651,6 @@ public class MainActivity extends AppCompatActivity {
                         runOnUiThread(() -> {
                             if (liveConsoleLog != null) {
                                 liveConsoleLog.append(l + "\n");
-                                if (consoleScroll != null) consoleScroll.fullScroll(View.FOCUS_DOWN);
                             }
                         });
                     }
@@ -641,6 +665,48 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    // Recursively file dhoondo (exact naam match, executable prefer karo)
+    private File findFileRecursive(File dir, String name) {
+        if (dir == null || !dir.exists()) return null;
+        List<File> candidates = new ArrayList<>();
+        collectFilesRecursive(dir, name, candidates);
+        // Pehle executable files prefer karo
+        for (File f : candidates) {
+            if (f.canExecute()) return f;
+        }
+        return candidates.isEmpty() ? null : candidates.get(0);
+    }
+
+    private void collectFilesRecursive(File dir, String name, List<File> out) {
+        if (dir == null || !dir.exists()) return;
+        File[] files = dir.listFiles();
+        if (files == null) return;
+        for (File f : files) {
+            if (f.isFile() && f.getName().equals(name)) {
+                out.add(f);
+            } else if (f.isDirectory()) {
+                collectFilesRecursive(f, name, out);
+            }
+        }
+    }
+
+    // File tree log karo
+    private void listFilesRecursive(File dir, String indent) {
+        if (dir == null || !dir.exists()) {
+            if (liveConsoleLog != null) liveConsoleLog.append(indent + "[MISSING]\n");
+            return;
+        }
+        File[] files = dir.listFiles();
+        if (files == null) return;
+        for (File f : files) {
+            if (liveConsoleLog != null) {
+                liveConsoleLog.append(indent + (f.isDirectory() ? "[D] " : "[F] ")
+                        + f.getName() + (f.isFile() ? " (" + f.length() + "b)" : "") + "\n");
+            }
+            if (f.isDirectory()) listFilesRecursive(f, indent + "  ");
+        }
+    }
+
     // ============================================================
     // ✅ STATE UPDATE — Step 2 yahan enable hota hai
     // ============================================================
@@ -649,7 +715,6 @@ public class MainActivity extends AppCompatActivity {
         File exe = getSavedIGI2Exe();
         boolean s2 = s1 && (exe != null);
 
-        // --- STEP 1 ---
         if (s1) {
             step1Badge.setText("✅ STEP 1: ENGINE INSTALLED");
             step1Badge.setTextColor(Color.parseColor("#4CAF50"));
@@ -671,15 +736,15 @@ public class MainActivity extends AppCompatActivity {
             }
         }
 
-        // --- STEP 2 (Yahan fix hai) ---
+        // STEP 2 — Step 1 ke baad enable
         if (s1) {
             step2Badge.setText(s2 ? "✅ STEP 2: GAME FOLDER LINKED" : "❌ STEP 2: SELECT GAME FOLDER");
             step2Badge.setTextColor(s2 ? Color.parseColor("#4CAF50") : Color.RED);
             btnStep2Folder.setText(s2 ? "CHANGE FOLDER" : "SELECT IGI 2 FOLDER (igi2.exe)");
-            btnStep2Folder.setEnabled(true);        // 👈 Step 1 ke baad enable
-            btnStep2Folder.setClickable(true);      // 👈 clickable
-            btnStep2Folder.setAlpha(1f);            // 👈 full opacity
-            btnStep2Folder.bringToFront();          // 👈 upar render
+            btnStep2Folder.setEnabled(true);
+            btnStep2Folder.setClickable(true);
+            btnStep2Folder.setAlpha(1f);
+            btnStep2Folder.bringToFront();
         } else {
             step2Badge.setText("🔒 STEP 2: LOCKED (Complete Step 1)");
             step2Badge.setTextColor(Color.GRAY);
@@ -689,7 +754,6 @@ public class MainActivity extends AppCompatActivity {
             btnStep2Folder.setAlpha(0.5f);
         }
 
-        // --- STEP 3 ---
         if (s2) {
             step3Badge.setText("✅ STEP 3: READY TO PLAY");
             step3Badge.setTextColor(Color.parseColor("#4CAF50"));
