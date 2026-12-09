@@ -11,6 +11,7 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.provider.Settings;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.View;
@@ -31,7 +32,6 @@ import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
 import org.tukaani.xz.XZInputStream;
 
 import java.io.BufferedInputStream;
-import java.io.BufferedOutputStream;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileInputStream;
@@ -46,7 +46,7 @@ public class MainActivity extends AppCompatActivity {
 
     private static final int PICK_FOLDER_CODE = 202;
 
-    // 👇 Apna actual engine archive URL yahan daal
+    // 👇 Apna actual engine archive URL yahan daal (demo mode hatane ke liye)
     private static final String ENGINE_URL =
             "https://github.com/YOUR_REPO/releases/download/v1/engine.tar.xz";
 
@@ -134,6 +134,9 @@ public class MainActivity extends AppCompatActivity {
         return null;
     }
 
+    // ============================================================
+    // ✅ LAUNCHER UI
+    // ============================================================
     private void buildProfessionalLauncherUI() {
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
@@ -185,12 +188,14 @@ public class MainActivity extends AppCompatActivity {
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         btnLp.setMargins(0, 4, 0, 12);
 
+        // --- STEP 1 ---
         step1Badge = makeStepLabel();
         card.addView(step1Badge);
         btnStep1Install = makeBtn("INSTALL ENGINE (WINE + BOX64)", "#1B5E20", "#4CAF50");
         btnStep1Install.setOnClickListener(v -> runStep1Installation());
         card.addView(btnStep1Install, btnLp);
 
+        // --- STEP 2 ---
         step2Badge = makeStepLabel();
         card.addView(step2Badge);
         btnStep2Folder = makeBtn("SELECT IGI 2 FOLDER (igi2.exe)", "#1A262B", "#4DD0E1");
@@ -203,6 +208,7 @@ public class MainActivity extends AppCompatActivity {
         });
         card.addView(btnStep2Folder, btnLp);
 
+        // --- STEP 3 ---
         step3Badge = makeStepLabel();
         card.addView(step3Badge);
         btnStep3Play = makeBtn("LAUNCH IGI 2 (TOUCH CONTROLS)", "#2E7D32", "#A5D6A7");
@@ -269,7 +275,6 @@ public class MainActivity extends AppCompatActivity {
 
         new Thread(() -> {
             try {
-                // --- Step A: Directories ---
                 updateProgress(3, "Preparing directories...");
                 if (!imageFsDir.exists() && !imageFsDir.mkdirs()) {
                     throw new Exception("imagefs directory nahi ban payi");
@@ -279,13 +284,11 @@ public class MainActivity extends AppCompatActivity {
                 }
                 Thread.sleep(400);
 
-                // --- Step B: Download ---
                 updateProgress(8, "Downloading engine package...");
                 File archive = new File(tmpDir, "engine_archive.bin");
                 if (archive.exists()) archive.delete();
 
                 if (ENGINE_URL.contains("YOUR_REPO")) {
-                    // Demo mode — koi real URL set nahi hai
                     updateProgress(15, "Demo mode: skipping download...");
                     Thread.sleep(1200);
                 } else {
@@ -296,13 +299,11 @@ public class MainActivity extends AppCompatActivity {
                 }
                 Thread.sleep(300);
 
-                // --- Step C: Extract ---
                 if (archive.exists()) {
                     updateProgress(35, "Extracting engine files...");
                     extractArchive(archive, imageFsDir);
                     archive.delete();
                 } else {
-                    // Demo mode — dummy files bana rahe hain taaki step 1 pass ho
                     updateProgress(35, "Demo: creating placeholder engine...");
                     File wineDir = new File(imageFsDir, "wine");
                     wineDir.mkdirs();
@@ -311,24 +312,21 @@ public class MainActivity extends AppCompatActivity {
                     Thread.sleep(800);
                 }
 
-                // --- Step D: Permissions ---
                 updateProgress(80, "Setting executable permissions...");
                 setExecutablePermissions(imageFsDir);
                 Thread.sleep(400);
 
-                // --- Step E: Marker ---
                 updateProgress(92, "Finalizing installation...");
                 markerFile.createNewFile();
                 prefs.edit().putBoolean("STEP1_SAVED", true).apply();
                 Thread.sleep(300);
 
-                // --- Done ---
                 updateProgress(100, "✅ Engine installed successfully!");
                 runOnUiThread(() -> {
                     statusText.setTextColor(Color.parseColor("#4CAF50"));
                     Toast.makeText(this, "Engine install ho gaya!", Toast.LENGTH_LONG).show();
                     isInstalling = false;
-                    updateProfessionalStates();
+                    updateProfessionalStates(); // 👈 Step 2 ko enable karta hai
                 });
 
             } catch (Exception e) {
@@ -408,8 +406,7 @@ public class MainActivity extends AppCompatActivity {
         InputStream fileIn = new FileInputStream(archive);
         InputStream decompressed;
 
-        String name = archive.getName().toLowerCase();
-        // Magic bytes se detect karo — naam par bharosa mat karo
+        // Magic bytes se detect karo
         FileInputStream probe = new FileInputStream(archive);
         byte[] magic = new byte[6];
         int read = probe.read(magic);
@@ -473,7 +470,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     // ============================================================
-    // ✅ STEP 3: GAME LAUNCH WITH SURFACEVIEW
+    // ✅ STEP 3: GAME LAUNCH + TOUCH CONTROLS
     // ============================================================
     private void startDirectGameSession() {
         File exe = getSavedIGI2Exe();
@@ -486,13 +483,17 @@ public class MainActivity extends AppCompatActivity {
         gameScreenLayout.addView(surfaceView, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
+        // --- Basic Touch Controls Overlay ---
+        addTouchControls(gameScreenLayout);
+
+        // --- Live Console Log ---
         liveConsoleLog = new TextView(this);
         liveConsoleLog.setTextColor(Color.GREEN);
         liveConsoleLog.setTextSize(10);
         liveConsoleLog.setPadding(16, 16, 16, 16);
         liveConsoleLog.setBackgroundColor(Color.argb(180, 0, 0, 0));
         FrameLayout.LayoutParams logParams = new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, 350);
+                FrameLayout.LayoutParams.MATCH_PARENT, 300);
         logParams.gravity = Gravity.BOTTOM;
         gameScreenLayout.addView(liveConsoleLog, logParams);
 
@@ -511,23 +512,91 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
+    // Basic touch controls: D-Pad + Fire + Reload
+    private void addTouchControls(FrameLayout parent) {
+        // D-Pad (bottom-left)
+        LinearLayout dpad = new LinearLayout(this);
+        dpad.setOrientation(LinearLayout.VERTICAL);
+        dpad.setGravity(Gravity.CENTER);
+        FrameLayout.LayoutParams dpadParams = new FrameLayout.LayoutParams(300, 300);
+        dpadParams.gravity = Gravity.BOTTOM | Gravity.START;
+        dpadParams.setMargins(40, 0, 0, 40);
+
+        Button btnUp = makeControlBtn("▲");
+        Button btnDown = makeControlBtn("▼");
+        Button btnLeft = makeControlBtn("◀");
+        Button btnRight = makeControlBtn("▶");
+
+        LinearLayout row1 = new LinearLayout(this); row1.setGravity(Gravity.CENTER); row1.addView(btnUp);
+        LinearLayout row2 = new LinearLayout(this); row2.setGravity(Gravity.CENTER);
+        row2.addView(btnLeft); row2.addView(btnRight);
+        LinearLayout row3 = new LinearLayout(this); row3.setGravity(Gravity.CENTER); row3.addView(btnDown);
+        dpad.addView(row1); dpad.addView(row2); dpad.addView(row3);
+
+        parent.addView(dpad, dpadParams);
+
+        // Fire button (bottom-right)
+        Button btnFire = makeControlBtn("FIRE");
+        FrameLayout.LayoutParams fireParams = new FrameLayout.LayoutParams(180, 180);
+        fireParams.gravity = Gravity.BOTTOM | Gravity.END;
+        fireParams.setMargins(0, 0, 60, 60);
+        parent.addView(btnFire, fireParams);
+
+        // Reload button (above fire)
+        Button btnReload = makeControlBtn("R");
+        FrameLayout.LayoutParams reloadParams = new FrameLayout.LayoutParams(110, 110);
+        reloadParams.gravity = Gravity.BOTTOM | Gravity.END;
+        reloadParams.setMargins(0, 0, 240, 240);
+        parent.addView(btnReload, reloadParams);
+
+        // Simple touch forwarding (demo — actual input injection ke liye InputControls chahiye)
+        View.OnTouchListener dummy = (v, event) -> {
+            if (event.getAction() == MotionEvent.ACTION_DOWN) {
+                v.setAlpha(0.5f);
+                if (liveConsoleLog != null) liveConsoleLog.append("[Touch] " + v.getTag() + "\n");
+            } else if (event.getAction() == MotionEvent.ACTION_UP
+                    || event.getAction() == MotionEvent.ACTION_CANCEL) {
+                v.setAlpha(1f);
+            }
+            return true;
+        };
+        btnUp.setTag("UP"); btnUp.setOnTouchListener(dummy);
+        btnDown.setTag("DOWN"); btnDown.setOnTouchListener(dummy);
+        btnLeft.setTag("LEFT"); btnLeft.setOnTouchListener(dummy);
+        btnRight.setTag("RIGHT"); btnRight.setOnTouchListener(dummy);
+        btnFire.setTag("FIRE"); btnFire.setOnTouchListener(dummy);
+        btnReload.setTag("RELOAD"); btnReload.setOnTouchListener(dummy);
+    }
+
+    private Button makeControlBtn(String txt) {
+        Button b = new Button(this);
+        b.setText(txt);
+        b.setTextColor(Color.WHITE);
+        b.setTextSize(14f);
+        b.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(Color.argb(120, 0, 0, 0));
+        g.setCornerRadius(60f);
+        g.setStroke(3, Color.argb(200, 76, 175, 80));
+        b.setBackground(g);
+        return b;
+    }
+
     private void launchGameProcess(File exe, android.view.Surface surface) {
         try {
             ProcessBuilder pb = new ProcessBuilder();
             Map<String, String> env = pb.environment();
 
-            // --- 3GB RAM / OPPO A57 optimizations ---
-            env.put("BOX64_DYNAREC_BIGBLOCK", "1");
-            env.put("BOX64_DYNAREC_STRONGMEM", "1");
-            env.put("BOX64_DYNAREC_SAFEFLAGS", "0");
-            env.put("BOX64_DYNAREC_FASTNAN", "1");
-            env.put("BOX64_DYNAREC_FASTROUND", "1");
+            // --- OPPO A57 / Mali GPU ke liye optimized ---
             env.put("MESA_GL_VERSION_OVERRIDE", "2.1");
             env.put("MESA_EXTENSION_MAX_YEAR", "2003");
-            env.put("BOX64_NOBANNER", "1");
+            env.put("BOX64_DYNAREC_BIGBLOCK", "0");
+            env.put("BOX64_DYNAREC_STRONGMEM", "1");
+            env.put("BOX64_DYNAREC_SAFEFLAGS", "0");
             env.put("WINEDEBUG", "-all");
+            env.put("BOX64_NOBANNER", "1");
 
-            // 👇 Apne engine ke actual path yahan daal
+            // 👇 Apne engine ke actual paths (Step 1 mein extract hue)
             File wineBin = new File(imageFsDir, "wine/bin/wine");
             File box64Bin = new File(imageFsDir, "box64");
             File winePrefix = new File(imageFsDir, "prefix");
@@ -538,11 +607,10 @@ public class MainActivity extends AppCompatActivity {
                         exe.getAbsolutePath());
                 env.put("WINEPREFIX", winePrefix.getAbsolutePath());
             } else {
-                // Demo mode — sirf log dikhane ke liye
                 pb.command("sh", "-c",
-                        "echo 'Engine binaries not found at expected paths.'; "
-                                + "echo 'Please configure wineBin/box64Bin paths.'; "
-                                + "sleep 3");
+                        "echo 'Engine binaries not found.'; "
+                                + "echo 'Step 1 mein actual engine archive install karo.'; "
+                                + "sleep 5");
             }
             pb.redirectErrorStream(true);
 
@@ -574,13 +642,14 @@ public class MainActivity extends AppCompatActivity {
     }
 
     // ============================================================
-    // ✅ STATE UPDATE
+    // ✅ STATE UPDATE — Step 2 yahan enable hota hai
     // ============================================================
     private void updateProfessionalStates() {
         boolean s1 = isStep1Saved();
         File exe = getSavedIGI2Exe();
         boolean s2 = s1 && (exe != null);
 
+        // --- STEP 1 ---
         if (s1) {
             step1Badge.setText("✅ STEP 1: ENGINE INSTALLED");
             step1Badge.setTextColor(Color.parseColor("#4CAF50"));
@@ -602,16 +671,25 @@ public class MainActivity extends AppCompatActivity {
             }
         }
 
-        if (s2) {
-            step2Badge.setText("✅ STEP 2: GAME FOLDER LINKED");
-            step2Badge.setTextColor(Color.parseColor("#4CAF50"));
-            btnStep2Folder.setText("CHANGE FOLDER");
+        // --- STEP 2 (Yahan fix hai) ---
+        if (s1) {
+            step2Badge.setText(s2 ? "✅ STEP 2: GAME FOLDER LINKED" : "❌ STEP 2: SELECT GAME FOLDER");
+            step2Badge.setTextColor(s2 ? Color.parseColor("#4CAF50") : Color.RED);
+            btnStep2Folder.setText(s2 ? "CHANGE FOLDER" : "SELECT IGI 2 FOLDER (igi2.exe)");
+            btnStep2Folder.setEnabled(true);        // 👈 Step 1 ke baad enable
+            btnStep2Folder.setClickable(true);      // 👈 clickable
+            btnStep2Folder.setAlpha(1f);            // 👈 full opacity
+            btnStep2Folder.bringToFront();          // 👈 upar render
         } else {
-            step2Badge.setText("❌ STEP 2: SELECT GAME FOLDER");
-            step2Badge.setTextColor(Color.RED);
+            step2Badge.setText("🔒 STEP 2: LOCKED (Complete Step 1)");
+            step2Badge.setTextColor(Color.GRAY);
             btnStep2Folder.setText("SELECT IGI 2 FOLDER (igi2.exe)");
+            btnStep2Folder.setEnabled(false);
+            btnStep2Folder.setClickable(false);
+            btnStep2Folder.setAlpha(0.5f);
         }
 
+        // --- STEP 3 ---
         if (s2) {
             step3Badge.setText("✅ STEP 3: READY TO PLAY");
             step3Badge.setTextColor(Color.parseColor("#4CAF50"));
